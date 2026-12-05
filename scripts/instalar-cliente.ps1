@@ -71,6 +71,15 @@ try {
             Log '[1/7] pasta ja conferida pelo assistente'
         }
     } elseif ($jaTinhaConteudo) {
+        if (Test-MedProntoLiveInstall $InstallDir) {
+            # Instalacao completa por cima de uma clinica: SEMPRE guarda os dados antes de apagar.
+            Update-MedProntoProgress $progress 1 'Guardando copia dos dados da clinica...' 'Backup antes da instalacao completa.'
+            Log '[1/7] clinica encontrada - backup antes de apagar...'
+            $bk = Backup-MedProntoInstall -InstallDir $InstallDir -Label 'completa' -Log { param($m) Log $m }
+            if (-not $bk -or -not (Test-Path -LiteralPath (Join-Path $bk 'data\medpronto.db'))) {
+                throw 'Backup dos dados da clinica falhou. Instalacao cancelada para nao perder dados.'
+            }
+        }
         Log '[1/7] destino com conteudo - apagando dados para instalacao nova...'
         Clear-MedProntoInstallData -InstallDir $InstallDir
         Log 'dados do destino removidos (data\, .env)'

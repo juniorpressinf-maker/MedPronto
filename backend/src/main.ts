@@ -9,10 +9,13 @@ import { runMigrations } from "./db/migrate.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { requireValidLicense } from "./licenca.js";
 import { apiRouter } from "./routes/index.js";
+import { iniciarMonitorLentidao, lentidaoMiddleware } from "./services/monitorLentidao.js";
 import { garantirUsuariosOperacionais } from "./services/usuariosPadrao.js";
 import { garantirCatalogosIniciais, registrarUsoEncerradosPendentes } from "./services/catalogoNomes.js";
 import { stopCloudflaredTunnel } from "./utils/cloudflareTunnel.js";
 import { iniciarWhatsAppCron } from "./services/whatsappCron.js";
+import { iniciarBackupAutomatico } from "./services/backupAutomatico.js";
+import { iniciarArquivamentoAuditoria } from "./services/auditoriaArquivo.js";
 import { startClient } from "./whatsapp/cliente.js";
 import { localIPv4s } from "./utils/localNetwork.js";
 
@@ -28,7 +31,12 @@ try {
 } catch (err) {
   console.warn("[catalogo] carga inicial falhou:", err);
 }
+// Auditoria: mais de 2 anos vai para data/auditoria-arquivo (ao abrir e 1x por dia).
+iniciarArquivamentoAuditoria();
+iniciarMonitorLentidao();
 iniciarWhatsAppCron();
+// Backup diário automático (pasta configurável em Configurações > Backup).
+iniciarBackupAutomatico();
 void startClient().catch((err) =>
   console.error("[whatsapp] erro ao iniciar cliente:", err),
 );
@@ -57,6 +65,8 @@ app.use(express.json({ limit: "12mb" }));
 app.use(sessionMiddleware());
 app.use(attachPermissoes());
 
+// Log de lentidão/rede (data/lentidao.log): pedidos > 2 s, servidor parado, rede caiu/voltou.
+app.use("/api", lentidaoMiddleware());
 app.use("/api", requireValidLicense());
 app.use("/api", apiRouter);
 

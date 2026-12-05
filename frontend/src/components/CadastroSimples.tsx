@@ -32,7 +32,9 @@ type CadastroScreenState = {
 export type CadastroField = {
   key: string;
   label: string;
-  type?: "text" | "tel" | "email" | "textarea" | "date" | "password";
+  type?: "text" | "tel" | "email" | "textarea" | "date" | "password" | "checkbox";
+  /** checkbox: marcado na inclusão (padrão false). Valor no form: "1"/"0"; vai ao servidor como boolean. */
+  defaultChecked?: boolean;
   required?: boolean;
   /** Obrigatório só na inclusão (ex.: senha na edição pode ficar em branco). */
   requiredOnCreate?: boolean;
@@ -74,6 +76,8 @@ type Props = {
   listRefreshTick?: number;
   /** Conteúdo extra no formulário de edição (ex.: histórico admissional) */
   formExtra?: (ctx: { editId: number; form: Record<string, string> }) => ReactNode;
+  /** Bloco extra também na inclusão (editId ainda não existe). */
+  formExtraInclusao?: (ctx: { form: Record<string, string> }) => ReactNode;
   /**
    * Alteração com abas no topo: a 1ª é o formulário (`rotuloAbaPrincipal`), as demais
    * ocupam a área central inteira (ex.: históricos do paciente).
@@ -88,7 +92,8 @@ type Props = {
    * Parte extra do formulário que também é gravada pelo botão Salvar (ex.: impressão
    * do médico). `dirty` acende o Salvar; `salvar` roda depois de gravar o registro.
    */
-  extraPendente?: { dirty: boolean; salvar: () => Promise<void> } | null;
+  /** salvar recebe o id criado quando a gravação é de uma inclusão. */
+  extraPendente?: { dirty: boolean; salvar: (idCriado?: number) => Promise<void> } | null;
   /** `full` — card ocupa toda a área (edição com painéis extras); `fit` — card estreito; `wide` — card largo, formulário em mais colunas */
   formCardLayout?: "fit" | "full" | "wide";
   /** Colunas do grid do formulário (padrão 2) */
@@ -96,10 +101,12 @@ type Props = {
 };
 
 const emptyForm = (fields: CadastroField[]) =>
-  Object.fromEntries(fields.map((f) => [f.key, ""])) as Record<string, string>;
+  Object.fromEntries(
+    fields.map((f) => [f.key, f.type === "checkbox" ? (f.defaultChecked ? "1" : "0") : ""]),
+  ) as Record<string, string>;
 
 function fieldUsesUppercase(f: CadastroField) {
-  return f.type !== "email" && f.type !== "tel" && f.type !== "date";
+  return f.type !== "email" && f.type !== "tel" && f.type !== "date" && f.type !== "checkbox";
 }
 
 function formatFieldValue(
@@ -128,6 +135,7 @@ export function CadastroSimples({
   onAnexarExame,
   listRefreshTick = 0,
   formExtra,
+  formExtraInclusao,
   extraPendente,
   abasExtras,
   rotuloAbaPrincipal = "Dados",
@@ -310,6 +318,11 @@ export function CadastroSimples({
         next[f.key] = "";
         continue;
       }
+      if (f.type === "checkbox") {
+        const v = row[f.key];
+        next[f.key] = v == null ? (f.defaultChecked ? "1" : "0") : Number(v) ? "1" : "0";
+        continue;
+      }
       const raw = String(row[f.key] ?? "");
       next[f.key] = fieldUsesUppercase(f) ? raw.toUpperCase() : raw;
     }
@@ -335,6 +348,10 @@ export function CadastroSimples({
     }
     for (const f of fields) {
       if (f.readOnlyOnEdit && editId != null) continue;
+      if (f.type === "checkbox") {
+        body[f.key] = form[f.key] === "1";
+        continue;
+      }
       const raw = form[f.key] ?? "";
       const trimmed = fieldUsesUppercase(f) ? raw.trim().toUpperCase() : raw.trim();
       if (f.type === "password" && editId != null && !trimmed) continue;
@@ -387,6 +404,7 @@ export function CadastroSimples({
         setEditId(null);
       } else {
         const created = await api.create<Row>(resource, body);
+        if (extraPendente?.dirty) await extraPendente.salvar(created.id);
         const ret = takeCadastroReturn(resource);
         if (ret) {
           applyPickToForm(ret.formScope, ret.pickField, created.id);
@@ -455,7 +473,9 @@ export function CadastroSimples({
   const listaAbas = editId && abasExtras ? abasExtras({ editId, form }) : [];
   const comAbas = listaAbas.length > 0;
   const abaExtra = comAbas ? (listaAbas.find((a) => a.id === abaCadastro) ?? null) : null;
-  const formComExtra = Boolean(editId && (formExtra || comAbas));
+  const formComExtra = Boolean(editId && (formExtra || comAbas)) || Boolean(!editId && formExtraInclusao);
+  const renderExtra = () =>
+    editId ? (formExtra ? formExtra({ editId, form }) : null) : formExtraInclusao ? formExtraInclusao({ form }) : null;
   /** Wide + histórico: precisa do layout com scroll (igual full), senão o extra some cortado. */
   const formComScrollExtra = formFullCard || (formWideCard && formComExtra);
   const gridColsClass =
@@ -492,6 +512,25 @@ export function CadastroSimples({
           const hint = editId && f.hintWhenEdit ? f.hintWhenEdit : f.hint;
           const showRequired = f.required || (!editId && f.requiredOnCreate);
           const readOnly = !!editId && !!f.readOnlyOnEdit;
+          if (f.type === "checkbox") {
+            return (
+              <label key={f.key} className={`flex items-start gap-2 self-end pb-2${colSpanClass(f.colSpan)}`}>
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={form[f.key] === "1"}
+                  onChange={(e) => setField(f.key, e.target.checked ? "1" : "0")}
+                  disabled={readOnly}
+                />
+                <span className="text-sm">
+                  {label}
+                  {hint ? (
+                    <span className="block text-xs leading-snug text-[var(--muted)]">{hint}</span>
+                  ) : null}
+                </span>
+              </label>
+            );
+          }
           return (
             <label
               key={f.key}
@@ -807,11 +846,11 @@ export function CadastroSimples({
                     : "est-card--page__area scroll-interno flex-1 min-h-0 p-4 space-y-4"
                 }
               >
-                {formComExtra && formExtra ? (
+                {formComExtra && (formExtra || formExtraInclusao) ? (
                   <>
                     <div className="cadastro-form__campos space-y-4">{camposFormulario}</div>
                     <div className="cadastro-form__extra">
-                      {formExtra({ editId: editId!, form })}
+                      {renderExtra()}
                     </div>
                   </>
                 ) : (
@@ -827,7 +866,7 @@ export function CadastroSimples({
               className="space-y-4 w-full"
             >
               {camposFormulario}
-              {formComExtra && formExtra ? formExtra({ editId: editId!, form }) : null}
+              {formComExtra ? renderExtra() : null}
               {/* Voltar/Salvar sempre visíveis, mesmo com formulário mais alto que a tela */}
               <div className="cadastro-form__rodape cadastro-form__rodape--fixo">{acoesFormulario}</div>
             </form>

@@ -6,7 +6,7 @@ import {
   Browsers,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config.js";
@@ -41,6 +41,22 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectAttempt = 0;
 let connectWatchdog: ReturnType<typeof setTimeout> | null = null;
 const CONNECT_WATCHDOG_MS = 45000;
+
+/**
+ * Sessão guardada (já escaneou o QR)? Se sim, NUNCA apagamos as credenciais por queda de
+ * internet/timeout — só reconectamos. Antes, 3 falhas seguidas (ex.: 408 = sem internet ao ligar
+ * o PC) apagavam a sessão e obrigavam a escanear o QR de novo todo dia.
+ */
+function temSessaoGuardada(): boolean {
+  try {
+    const arq = path.join(AUTH_DIR, "creds.json");
+    if (!existsSync(arq)) return false;
+    const c = JSON.parse(readFileSync(arq, "utf8")) as { registered?: boolean; me?: { id?: string } };
+    return Boolean(c.registered || c.me?.id);
+  } catch {
+    return false;
+  }
+}
 
 function emit(): void {
   for (const cb of state.listeners) {
@@ -96,6 +112,13 @@ function syncConnectWatchdog(status: WhatsAppConnectionStatus): void {
   connectWatchdog = setTimeout(() => {
     connectWatchdog = null;
     if (state.status === "conectado" || state.status === "aguardando_qr") return;
+    // Com sessão guardada: só espera a reconexão (sem internet não adianta gerar QR).
+    if (temSessaoGuardada()) {
+      if (!state.sock && !reconnectTimer && !starting) {
+        void startClient().catch((err) => console.error("[whatsapp] erro ao reconectar:", err));
+      }
+      return;
+    }
     console.log("[whatsapp] sem conexão/QR; gerando novo QR...");
     void forceNewQr().catch((err) => console.error("[whatsapp] forceNewQr:", err));
   }, CONNECT_WATCHDOG_MS);
@@ -134,12 +157,9 @@ function disconnectCode(lastDisconnect: unknown): number | null {
   return ld?.error?.output?.statusCode ?? ld?.error?.code ?? null;
 }
 
+/** Só apaga a sessão quando o próprio WhatsApp desconectou o aparelho (celular → "Sair"). */
 function shouldClearCreds(code: number | null): boolean {
-  return (
-    code === DisconnectReason.loggedOut ||
-    code === DisconnectReason.badSession ||
-    code === DisconnectReason.multideviceMismatch
-  );
+  return code === DisconnectReason.loggedOut || code === DisconnectReason.multideviceMismatch;
 }
 
 function shouldReconnect(code: number | null): boolean {
@@ -152,17 +172,19 @@ function shouldReconnect(code: number | null): boolean {
 
 function reconnectDelayMs(code: number | null): number {
   if (code === DisconnectReason.restartRequired) return 500;
+  // 3s, 6s, 12s, 24s, 48s, depois a cada 60s — tenta para sempre, sem apagar a sessão.
   const base = 3000;
-  const cap = 30000;
-  const attempt = Math.min(reconnectAttempt, 5);
+  const cap = 60000;
+  const attempt = Math.min(reconnectAttempt, 6);
   return Math.min(base * 2 ** attempt, cap);
 }
 
 function scheduleReconnect(code: number | null): void {
   if (!shouldReconnect(code)) return;
   clearReconnectTimer();
-  if (reconnectAttempt >= 3) {
-    console.log("[whatsapp] várias falhas; resetando credenciais.");
+  // Sem sessão guardada e falhando muito (ex.: 405 antes de escanear): recomeça limpo.
+  if (reconnectAttempt >= 5 && !temSessaoGuardada()) {
+    console.log("[whatsapp] várias falhas sem sessão; recomeçando o pareamento.");
     void clearAuthDir()
       .then(() => {
         reconnectAttempt = 0;
@@ -170,6 +192,9 @@ function scheduleReconnect(code: number | null): void {
       })
       .catch((err) => console.error("[whatsapp] erro limpando creds:", err));
     return;
+  }
+  if (reconnectAttempt > 0 && reconnectAttempt % 10 === 0) {
+    console.log(`[whatsapp] ainda sem conexão (${reconnectAttempt} tentativas); sessão mantida.`);
   }
   const delay = reconnectDelayMs(code);
   setStatus("reconectando");

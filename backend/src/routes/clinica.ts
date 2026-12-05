@@ -38,6 +38,7 @@ const createSchema = z.object({
   nome: z.string().min(1).max(120),
   cnpj_cpf: z.string().max(18).optional(),
   telefone: z.string().max(30).optional(),
+  cep: z.string().max(9).optional(),
   endereco: z.string().max(200).optional(),
   cidade: z.string().max(80).optional(),
   uf: z.string().max(2).optional(),
@@ -52,6 +53,7 @@ const updateSchema = z
     email: emailSchema.optional(),
     email_senha: z.string().optional(),
     telefone: z.string().max(30).optional(),
+    cep: z.string().max(9).optional(),
     endereco: z.string().max(200).optional(),
     cidade: z.string().max(80).optional(),
     uf: z.string().max(2).optional(),
@@ -62,6 +64,7 @@ const updateSchema = z
       b.email !== undefined ||
       b.email_senha !== undefined ||
       b.telefone !== undefined ||
+      b.cep !== undefined ||
       b.endereco !== undefined ||
       b.cidade !== undefined ||
       b.uf !== undefined,
@@ -72,6 +75,7 @@ function mapClinicaRow(row: {
   nome: string;
   cnpj_cpf: string | null;
   telefone: string | null;
+  cep?: string | null;
   endereco: string | null;
   cidade?: string | null;
   uf?: string | null;
@@ -82,6 +86,7 @@ function mapClinicaRow(row: {
     nome: normNome(row.nome),
     cnpj_cpf: row.cnpj_cpf?.trim() || null,
     telefone: row.telefone?.trim() || null,
+    cep: row.cep?.trim() || null,
     endereco: row.endereco?.trim() || null,
     cidade: row.cidade?.trim() || null,
     uf: row.uf?.trim().toUpperCase() || null,
@@ -197,7 +202,7 @@ clinicaRouter.get(
   asyncHandler(async (_req, res) => {
     const row = getDb()
       .prepare(
-        "SELECT nome, cnpj_cpf, telefone, endereco, cidade, uf, email, logo_path FROM clinica WHERE id = 1",
+        "SELECT nome, cnpj_cpf, telefone, cep, endereco, cidade, uf, email, logo_path FROM clinica WHERE id = 1",
       )
       .get() as
       | {
@@ -240,13 +245,14 @@ clinicaRouter.post(
 
     getDb()
       .prepare(
-        `INSERT INTO clinica (id, nome, cnpj_cpf, telefone, endereco, cidade, uf, email, logo_path, email_senha_hash, email_senha_salt)
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO clinica (id, nome, cnpj_cpf, telefone, cep, endereco, cidade, uf, email, logo_path, email_senha_hash, email_senha_salt)
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         normNome(body.nome),
         body.cnpj_cpf?.trim() || null,
         body.telefone?.trim() || null,
+        body.cep?.replace(/\D/g, "").slice(0, 8) || null,
         body.endereco?.trim() || null,
         body.cidade?.trim().toUpperCase() || null,
         body.uf?.trim().toUpperCase() || null,
@@ -262,7 +268,7 @@ clinicaRouter.post(
 
     const created = getDb()
       .prepare(
-        "SELECT nome, cnpj_cpf, telefone, endereco, cidade, uf, email, logo_path FROM clinica WHERE id = 1",
+        "SELECT nome, cnpj_cpf, telefone, cep, endereco, cidade, uf, email, logo_path FROM clinica WHERE id = 1",
       )
       .get() as {
       nome: string;
@@ -312,6 +318,10 @@ clinicaRouter.put(
       sets.push("telefone = ?");
       values.push(body.telefone.trim() || null);
     }
+    if (body.cep !== undefined) {
+      sets.push("cep = ?");
+      values.push(body.cep.replace(/\D/g, "").slice(0, 8) || null);
+    }
     if (body.endereco !== undefined) {
       sets.push("endereco = ?");
       values.push(body.endereco.trim() || null);
@@ -336,7 +346,7 @@ clinicaRouter.put(
 
     const updated = getDb()
       .prepare(
-        "SELECT nome, cnpj_cpf, telefone, endereco, cidade, uf, email, logo_path FROM clinica WHERE id = 1",
+        "SELECT nome, cnpj_cpf, telefone, cep, endereco, cidade, uf, email, logo_path FROM clinica WHERE id = 1",
       )
       .get() as {
       nome: string;

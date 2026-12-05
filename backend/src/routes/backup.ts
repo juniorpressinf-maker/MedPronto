@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Router } from "express";
 import multer from "multer";
+import { z } from "zod";
 import { requireAuth, requireModulo } from "../auth/middleware.js";
 import { config } from "../config.js";
 import { asyncHandler } from "../middleware/asyncHandler.js";
@@ -13,6 +14,16 @@ import {
   inspecionarBackup,
   listarBackupsLocais,
 } from "../utils/backup.js";
+import {
+  PASTA_PADRAO,
+  executarBackupAuto,
+  getConfigBackupAuto,
+  listarBackupsAuto,
+  listarUnidades,
+  salvarConfigBackupAuto,
+  statusBackupAuto,
+  validarPastaBackup,
+} from "../services/backupAutomatico.js";
 
 const tmpDir = path.join(config.dataDir, "tmp");
 fs.mkdirSync(tmpDir, { recursive: true });
@@ -108,5 +119,73 @@ backupRouter.post(
       const msg = err instanceof Error ? err.message : "Erro ao restaurar";
       res.status(400).json({ error: msg });
     }
+  }),
+);
+
+function respostaBackupAuto() {
+  const cfg = getConfigBackupAuto();
+  let pastaEfetiva = PASTA_PADRAO;
+  try {
+    pastaEfetiva = cfg.pasta ? validarPastaBackup(cfg.pasta) : PASTA_PADRAO;
+  } catch {
+    pastaEfetiva = PASTA_PADRAO;
+  }
+  return {
+    config: cfg,
+    pasta_padrao: PASTA_PADRAO,
+    pasta_efetiva: pastaEfetiva,
+    status: statusBackupAuto(),
+    arquivos: listarBackupsAuto(pastaEfetiva).slice(0, 30),
+    unidades: listarUnidades(),
+  };
+}
+
+backupRouter.get(
+  "/automatico",
+  asyncHandler(async (_req, res) => {
+    res.json(respostaBackupAuto());
+  }),
+);
+
+const configAutoSchema = z.object({
+  ativo: z.boolean(),
+  pasta: z.string().max(400),
+  hora: z.number().int().min(0).max(23),
+  manter: z.number().int().min(1).max(60),
+});
+
+backupRouter.put(
+  "/automatico",
+  asyncHandler(async (req, res) => {
+    const body = configAutoSchema.parse(req.body);
+    try {
+      const cfg = salvarConfigBackupAuto(body);
+      logAcesso({
+        usuarioId: req.usuario!.id,
+        acao: "backup_auto_config",
+        detalhe: `ativo=${cfg.ativo} pasta="${cfg.pasta || "padrao"}" hora=${cfg.hora} manter=${cfg.manter}`,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "Pasta inválida" });
+      return;
+    }
+    res.json(respostaBackupAuto());
+  }),
+);
+
+backupRouter.post(
+  "/automatico/agora",
+  asyncHandler(async (req, res) => {
+    const r = await executarBackupAuto();
+    logAcesso({
+      usuarioId: req.usuario!.id,
+      acao: "backup_auto_manual",
+      detalhe: r.ok ? `arquivo="${r.arquivo}"` : `falhou: ${r.aviso ?? ""}`,
+    });
+    if (!r.ok) {
+      res.status(400).json({ error: r.aviso ?? "Falha no backup" });
+      return;
+    }
+    res.json({ ...respostaBackupAuto(), aviso: r.aviso ?? null });
   }),
 );

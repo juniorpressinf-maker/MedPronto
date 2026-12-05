@@ -6,6 +6,7 @@ import {
   ApiError,
   api,
   type CobrancaProcedimento,
+  type WhatsAppAniversariante,
   type WhatsAppConfig,
   type WhatsAppLogRow,
   type WhatsAppPainelStatus,
@@ -16,6 +17,9 @@ import { useMessageBox } from "../lib/messageBoxContext";
 
 const TEMPLATE_AJUDA =
   "Variáveis: {nome} (primeiro nome), {data}, {hora}, {medico}, {preparo} (cada exame em MAIÚSCULAS, com a orientação e uma linha em branco entre eles). Ex.: Olá {nome}, confirmamos seu procedimento em {data} às {hora} com {medico}. {preparo} Por favor, confirme sua presença respondendo SIM.";
+
+const AJUDA_ANIVERSARIO =
+  "Variáveis: {nome} (primeiro nome), {nome_completo}, {clinica}, {idade}.";
 
 const STATUS_LABEL: Record<string, string> = {
   desconectado: "Desconectado",
@@ -39,6 +43,8 @@ export function WhatsAppPage() {
   const [preparos, setPreparos] = useState<CobrancaProcedimento[]>([]);
   const [preparoDraft, setPreparoDraft] = useState<Record<number, string>>({});
   const [salvandoPreparoId, setSalvandoPreparoId] = useState<number | null>(null);
+  const [aniversariantes, setAniversariantes] = useState<WhatsAppAniversariante[]>([]);
+  const [enviandoParabens, setEnviandoParabens] = useState(false);
 
   const carregarStatus = useCallback(async () => {
     try {
@@ -61,6 +67,10 @@ export function WhatsAppPage() {
       ]);
       setCfg(c);
       setLogs(l);
+      void api
+        .whatsappAniversariantes()
+        .then(setAniversariantes)
+        .catch(() => setAniversariantes([]));
       setWa(st);
       setPreparos(procs);
       setPreparoDraft(
@@ -97,6 +107,9 @@ export function WhatsAppPage() {
           ? (cfg.hora_fixa_mensagem?.trim() || "08:00")
           : null,
         hora_fixa_tarde: cfg.hora_fixa_ativa ? cfg.hora_fixa_tarde?.trim() || null : null,
+        aniversario_ativo: Boolean(cfg.aniversario_ativo),
+        template_aniversario: cfg.template_aniversario ?? "",
+        hora_aniversario: cfg.hora_aniversario ?? 9,
       });
       void msg.success("Configuração salva.");
       await carregar();
@@ -124,6 +137,29 @@ export function WhatsAppPage() {
       void msg.error(e instanceof ApiError ? e.message : "Erro ao salvar orientações");
     } finally {
       setSalvandoPreparoId(null);
+    }
+  };
+
+  const enviarParabens = async () => {
+    const pendentes = aniversariantes.filter((a) => !a.ja_enviado).length;
+    const ok = await msg.confirm({
+      title: "Enviar parabéns agora?",
+      message: `${pendentes} aniversariante(s) de hoje ainda sem a mensagem.`,
+    });
+    if (!ok) return;
+    setEnviandoParabens(true);
+    try {
+      const r = await api.whatsappAniversarioEnviar();
+      if (r.ignorado === "parabens_desligado") {
+        void msg.warning("Ligue os parabéns e clique em Salvar antes de enviar.");
+        return;
+      }
+      void msg.success(`${r.enviados} enviado(s), ${r.erros} erro(s).`);
+      await carregar();
+    } catch (e) {
+      void msg.error(e instanceof ApiError ? e.message : "Erro no envio");
+    } finally {
+      setEnviandoParabens(false);
     }
   };
 
@@ -491,6 +527,88 @@ export function WhatsAppPage() {
               </div>
             </section>
             </div>
+
+            <section className="cfg-card">
+              <div className="cfg-card__head cfg-card__head--compact">
+                <h3 className="cfg-card__title">Parabéns de aniversário</h3>
+              </div>
+              <div className="cfg-card__body space-y-3">
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(cfg.aniversario_ativo)}
+                    onChange={(e) =>
+                      setCfg((c) => (c ? { ...c, aniversario_ativo: e.target.checked ? 1 : 0 } : c))
+                    }
+                  />
+                  Mandar parabéns no WhatsApp para quem faz aniversário (todos os dias, inclusive fim de semana e
+                  feriado)
+                </label>
+                <label className="block text-sm">
+                  <span className="font-medium">A partir de</span>
+                  <input
+                    className="legacy-input mt-1 w-20 ml-2"
+                    type="number"
+                    min={6}
+                    max={20}
+                    value={cfg.hora_aniversario ?? 9}
+                    onChange={(e) =>
+                      setCfg((c) => (c ? { ...c, hora_aniversario: Number(e.target.value) } : c))
+                    }
+                  />
+                  <span className="ml-2 text-[var(--muted)]">h (6–20)</span>
+                </label>
+                <label className="block text-sm">
+                  <span className="font-medium">Mensagem de aniversário</span>
+                  <textarea
+                    className="legacy-input mt-1 w-full min-h-[4rem]"
+                    value={cfg.template_aniversario ?? ""}
+                    onChange={(e) => setCfg((c) => (c ? { ...c, template_aniversario: e.target.value } : c))}
+                  />
+                  <p className="mt-1 text-xs text-[var(--muted)]">{AJUDA_ANIVERSARIO}</p>
+                </label>
+                <div className="text-sm">
+                  <span className="font-medium">Aniversariantes de hoje: </span>
+                  {aniversariantes.length === 0 ? (
+                    <span className="text-[var(--muted)]">nenhum (com telefone e que aceita a mensagem)</span>
+                  ) : (
+                    aniversariantes.map((a, i) => (
+                      <span key={a.id}>
+                        {i > 0 ? ", " : ""}
+                        {a.nome}
+                        {a.idade != null ? ` (${a.idade})` : ""}
+                        {a.ja_enviado ? " ✓" : ""}
+                      </span>
+                    ))
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void salvar()}>
+                    {saving ? "Salvando…" : "Salvar"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={
+                      enviandoParabens ||
+                      !cfg.ativo ||
+                      !cfg.aniversario_ativo ||
+                      status !== "conectado" ||
+                      aniversariantes.every((a) => a.ja_enviado)
+                    }
+                    onClick={() => void enviarParabens()}
+                  >
+                    <Send className="inline h-4 w-4 mr-1" aria-hidden />
+                    {enviandoParabens ? "Enviando…" : "Enviar parabéns agora"}
+                  </button>
+                </div>
+                <p className="text-xs text-[var(--muted)] m-0">
+                  Cada paciente recebe no máximo uma vez por dia (✓ = já recebeu hoje). Quem não quer receber: desmarque
+                  «Recebe parabéns no WhatsApp» no cadastro do paciente. Nascidos em 29/02 recebem em 28/02 nos anos
+                  comuns.
+                </p>
+              </div>
+            </section>
 
             {temCadastroProcedimento ? (
               <section className="cfg-card">

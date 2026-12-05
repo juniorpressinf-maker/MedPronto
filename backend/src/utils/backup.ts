@@ -53,6 +53,8 @@ function entradaZipEsperada(entryName: string): boolean {
   if (nome === MARKER_FILE || nome === DB_NAME) return true;
   if (nome === "uploads" || nome.startsWith("uploads/")) return true;
   if (nome === "auth" || nome.startsWith("auth/")) return true;
+  // Arquivos anuais da auditoria (mais de 2 anos) — sem eles a restauração apagaria o histórico.
+  if (nome === "auditoria-arquivo" || nome.startsWith("auditoria-arquivo/")) return true;
   return false;
 }
 
@@ -124,14 +126,21 @@ function addFolderSafe(zip: AdmZip, localPath: string, zipPrefix: string) {
   walk(localPath, zipPrefix);
 }
 
-export async function criarBackup(opts: { incluirUploads?: boolean } = {}) {
+export async function criarBackup(
+  opts: { incluirUploads?: boolean; destDir?: string; prefixo?: string } = {},
+) {
   const incluirUploads = opts.incluirUploads !== false;
   const stamp = new Date()
     .toISOString()
     .replace(/[:T]/g, "-")
     .replace(/\..+$/, "");
-  const nome = `medpronto-backup-${stamp}.zip`;
-  const zipPath = path.join(BACKUPS_DIR, nome);
+  const destDir = opts.destDir ?? BACKUPS_DIR;
+  fs.mkdirSync(destDir, { recursive: true });
+  fs.mkdirSync(TMP_DIR, { recursive: true });
+  const nome = `${opts.prefixo ?? "medpronto-backup-"}${stamp}.zip`;
+  const zipPath = path.join(destDir, nome);
+  // Grava em .parcial e só renomeia no fim: nunca fica um .zip pela metade.
+  const zipParcial = `${zipPath}.parcial`;
   const dbCopyPath = path.join(TMP_DIR, `medpronto-${Date.now()}.db`);
 
   const { getDb } = await import("../db/index.js");
@@ -176,7 +185,22 @@ export async function criarBackup(opts: { incluirUploads?: boolean } = {}) {
       conteudo.push("auth/");
     }
 
-    zip.writeZip(zipPath);
+    // Sempre vai junto: a restauração limpa a pasta data inteira.
+    const auditoriaArqDir = path.join(DATA_DIR, "auditoria-arquivo");
+    if (fs.existsSync(auditoriaArqDir) && fs.readdirSync(auditoriaArqDir).length > 0) {
+      addFolderSafe(zip, auditoriaArqDir, "auditoria-arquivo");
+      conteudo.push("auditoria-arquivo/");
+    }
+
+    zip.writeZip(zipParcial);
+    fs.renameSync(zipParcial, zipPath);
+  } catch (err) {
+    try {
+      fs.unlinkSync(zipParcial);
+    } catch {
+      /* ignore */
+    }
+    throw err;
   } finally {
     try {
       fs.unlinkSync(dbCopyPath);

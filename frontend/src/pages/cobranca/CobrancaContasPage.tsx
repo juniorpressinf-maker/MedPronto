@@ -288,7 +288,7 @@ export function CobrancaContasPage() {
           type="button"
           role="tab"
           aria-selected={!verPendencias}
-          className={`btn btn-sm ${!verPendencias ? "btn-primary" : "btn-secondary"}`}
+          className={`cc-aba ${!verPendencias ? "cc-aba--ativa" : ""}`}
           onClick={() => setVerPendencias(false)}
         >
           Contas de {formatDataBr(data)}
@@ -297,7 +297,7 @@ export function CobrancaContasPage() {
           type="button"
           role="tab"
           aria-selected={verPendencias}
-          className={`btn btn-sm ${verPendencias ? "btn-primary" : "btn-secondary"}`}
+          className={`cc-aba ${verPendencias ? "cc-aba--ativa" : ""}`}
           onClick={() => setVerPendencias(true)}
           title="Contas que ficaram em aberto em dias anteriores"
         >
@@ -323,7 +323,7 @@ export function CobrancaContasPage() {
               <table className="data-table cobranca-dia-table">
                 <thead>
                   <tr>
-                    <th className="cobranca-dia-hora">Data</th>
+                    <th className="cobranca-dia-hora" style={{ minWidth: "8.5rem" }}>Data</th>
                     <th className="cobranca-dia-nome">Paciente</th>
                     <th className="cobranca-dia-procs">Procedimentos</th>
                     <th className="cobranca-dia-conv">Convênio</th>
@@ -334,14 +334,11 @@ export function CobrancaContasPage() {
                 <tbody>
                   {pendencias.map((p) => (
                     <tr key={p.id}>
-                      <td className="cobranca-dia-hora whitespace-nowrap">
+                      <td className="cobranca-dia-hora whitespace-nowrap" style={{ minWidth: "8.5rem" }}>
                         {formatDataBr(p.data)} {labelHoraConta(p.agendamento_hora)}
                       </td>
                       <td className="cobranca-dia-nome">
                         {p.paciente_nome}
-                        {p.sem_preco ? (
-                          <span className="block text-xs text-amber-900">Procedimento sem preço</span>
-                        ) : null}
                       </td>
                       <td className="cobranca-dia-procs text-sm">
                         <span className="cobranca-dia-procs__txt">{p.procedimentos_nomes || "—"}</span>

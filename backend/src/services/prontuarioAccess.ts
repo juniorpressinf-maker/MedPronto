@@ -1,5 +1,6 @@
 import type { Request } from "express";
 import { getDb } from "../db/index.js";
+import { medicoAtendePaciente } from "./vinculosClinicos.js";
 
 export type ProntuarioRow = {
   id: number;
@@ -9,9 +10,14 @@ export type ProntuarioRow = {
   data_atendimento: string;
 };
 
+/**
+ * modo "ler": médico pode VER prontuário de outro médico se também atende o paciente
+ * (histórico do paciente em atendimento). "escrever" (padrão): só o próprio médico.
+ */
 export function getProntuarioOrThrow(
   prontuarioId: number,
   req: Request,
+  modo: "ler" | "escrever" = "escrever",
 ): ProntuarioRow {
   const row = getDb()
     .prepare(`SELECT id, paciente_id, agendamento_id, medico_id, data_atendimento FROM prontuarios WHERE id = ?`)
@@ -23,7 +29,8 @@ export function getProntuarioOrThrow(
   }
   if (
     req.usuario!.perfil === "medico" &&
-    row.medico_id !== req.usuario!.id
+    row.medico_id !== req.usuario!.id &&
+    !(modo === "ler" && medicoAtendePaciente(req.usuario!.id, row.paciente_id))
   ) {
     const err = new Error("Prontuário de outro médico");
     (err as Error & { status: number }).status = 403;

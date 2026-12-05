@@ -1,6 +1,7 @@
 import { getDb } from "../db/index.js";
 import { hojeIsoLocal, isDiaNaoUtil } from "../lib/diasUteis.js";
 import { getConfigWhatsApp, processarEnviosAutomaticosDoDia } from "./whatsappService.js";
+import { tickAniversario } from "./whatsappAniversario.js";
 
 const HORA_PADRAO = 17;
 const INTERVALO_MS = 15 * 60 * 1000;
@@ -52,4 +53,7 @@ async function tickCron(): Promise<void> {
 export function iniciarWhatsAppCron(): void {
   void tickCron();
   setInterval(() => void tickCron(), INTERVALO_MS);
+  // Parabéns: todo dia (inclusive fim de semana/feriado), a partir da hora configurada.
+  setTimeout(() => void tickAniversario(), 60 * 1000);
+  setInterval(() => void tickAniversario(), INTERVALO_MS);
 }

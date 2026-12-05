@@ -5,6 +5,7 @@ import { useMessageBox } from "../lib/messageBoxContext";
 import { snapshotForm } from "../lib/formDirty";
 import { useFocusFirstField } from "../lib/useFocusFirstField";
 import { upperPrompt } from "../lib/upperPrompt";
+import { buscarCep, formatarCep, soDigitosCep } from "../lib/buscaCep";
 import { validarEmailOpcional } from "../lib/validacoes";
 import {
   IMAGE_ACCEPT,
@@ -17,6 +18,7 @@ export type ClinicaFormData = {
   nome: string;
   cnpj_cpf: string;
   telefone: string;
+  cep: string;
   endereco: string;
   cidade: string;
   uf: string;
@@ -40,6 +42,7 @@ export function emptyClinicaForm(): ClinicaFormData {
     nome: "",
     cnpj_cpf: "",
     telefone: "",
+    cep: "",
     endereco: "",
     cidade: "",
     uf: "",
@@ -92,6 +95,28 @@ export function ClinicaForm({ mode, layout = "default", initial, saving, onSubmi
 
   const set = (name: keyof ClinicaFormData, value: string) => {
     setForm((f) => ({ ...f, [name]: value }));
+  };
+
+  /** CEP: com 8 dígitos busca endereço/cidade/UF em silêncio; não achou = não mexe em nada. */
+  const ultimoCepBuscado = useRef("");
+  const mudarCep = (valor: string) => {
+    const d = soDigitosCep(valor);
+    set("cep", d);
+    if (d.length !== 8 || d === ultimoCepBuscado.current) return;
+    ultimoCepBuscado.current = d;
+    void buscarCep(d).then((end) => {
+      if (!end) return;
+      setForm((f) => {
+        if (soDigitosCep(f.cep) !== d) return f; // usuário já mudou o CEP
+        const rua = [end.logradouro, end.bairro].filter(Boolean).join(" - ").toUpperCase();
+        return {
+          ...f,
+          endereco: rua || f.endereco,
+          cidade: end.cidade ? end.cidade.toUpperCase() : f.cidade,
+          uf: end.uf ? end.uf.toUpperCase().slice(0, 2) : f.uf,
+        };
+      });
+    });
   };
 
   const handleLogo = (file: File | null) => {
@@ -173,6 +198,7 @@ export function ClinicaForm({ mode, layout = "default", initial, saving, onSubmi
       nome: form.nome.trim().toUpperCase(),
       cnpj_cpf: form.cnpj_cpf.trim(),
       telefone: form.telefone.trim(),
+      cep: form.cep.replace(/\D/g, ""),
       endereco: form.endereco.trim(),
       cidade: form.cidade.trim().toUpperCase(),
       uf: form.uf.trim().toUpperCase(),
@@ -296,6 +322,18 @@ export function ClinicaForm({ mode, layout = "default", initial, saving, onSubmi
             value={form.telefone}
             onChange={(e) => set("telefone", e.target.value)}
             placeholder="(00) 00000-0000"
+          />
+        </label>
+
+        <label className="legacy-field">
+          <span className="legacy-field__label">CEP</span>
+          <input
+            className="legacy-input"
+            inputMode="numeric"
+            value={formatarCep(form.cep)}
+            onChange={(e) => mudarCep(e.target.value)}
+            placeholder="00000-000"
+            maxLength={9}
           />
         </label>
 

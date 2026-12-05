@@ -25,6 +25,7 @@ export function ClinicaSetupPage() {
         nome: data.nome,
         cnpj_cpf: data.cnpj_cpf || undefined,
         telefone: data.telefone || undefined,
+        cep: data.cep.replace(/\D/g, "") || undefined,
         endereco: data.endereco || undefined,
         cidade: data.cidade || undefined,
         uf: data.uf || undefined,

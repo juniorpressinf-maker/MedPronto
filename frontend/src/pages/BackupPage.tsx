@@ -1,7 +1,13 @@
-﻿import { ArchiveRestore, DatabaseBackup, Download, FileArchive } from "lucide-react";
+﻿import {
+  ArchiveRestore,
+  CalendarClock,
+  DatabaseBackup,
+  Download,
+  FileArchive,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PageHeader } from "../components/PageHeader";
-import { ApiError, api } from "../lib/api";
+import { ApiError, api, type BackupAutoInfo } from "../lib/api";
 import { useMessageBox } from "../lib/messageBoxContext";
 import { SaveFileCancelled } from "../lib/saveFile";
 import { waitForApiRestart } from "../lib/waitForApiRestart";
@@ -23,6 +29,68 @@ export function BackupPage() {
   const [baixando, setBaixando] = useState(false);
   const [restaurando, setRestaurando] = useState(false);
   const [arquivoRestore, setArquivoRestore] = useState<File | null>(null);
+  const [auto, setAuto] = useState<BackupAutoInfo | null>(null);
+  const [autoForm, setAutoForm] = useState<BackupAutoInfo["config"] | null>(null);
+  const [autoSalvando, setAutoSalvando] = useState(false);
+  const [autoRodando, setAutoRodando] = useState(false);
+
+  const carregarAuto = useCallback(async () => {
+    try {
+      const d = await api.backupAuto();
+      setAuto(d);
+      setAutoForm(d.config);
+    } catch (e) {
+      void msg.error(e instanceof ApiError ? e.message : "Erro ao carregar backup automático");
+    }
+  }, [msg]);
+
+  useEffect(() => {
+    void carregarAuto();
+  }, [carregarAuto]);
+
+  async function salvarAuto() {
+    if (!autoForm) return;
+    setAutoSalvando(true);
+    try {
+      const d = await api.backupAutoSalvar(autoForm);
+      setAuto(d);
+      setAutoForm(d.config);
+      void msg.success("Backup automático salvo.");
+    } catch (e) {
+      void msg.error(e instanceof ApiError ? e.message : "Erro ao salvar");
+    } finally {
+      setAutoSalvando(false);
+    }
+  }
+
+  async function rodarAutoAgora() {
+    setAutoRodando(true);
+    try {
+      const d = await api.backupAutoAgora();
+      setAuto(d);
+      if (d.aviso) void msg.warning(d.aviso);
+      else void msg.success("Backup feito.");
+    } catch (e) {
+      void msg.error(e instanceof ApiError ? e.message : "Erro ao fazer backup");
+    } finally {
+      setAutoRodando(false);
+    }
+  }
+
+  function escolherUnidade(letra: string) {
+    if (!autoForm) return;
+    if (!letra) {
+      setAutoForm({ ...autoForm, pasta: "" });
+      return;
+    }
+    const atual = autoForm.pasta.trim();
+    const resto = /^[a-zA-Z]:\\/.test(atual) ? atual.slice(2) : "\\MedPronto-Backup";
+    setAutoForm({ ...autoForm, pasta: `${letra}${resto}` });
+  }
+
+  const unidadeAtual = autoForm?.pasta.trim()
+    ? autoForm.pasta.trim().slice(0, 2).toUpperCase()
+    : "";
 
   const carregar = useCallback(async () => {
     setLoading(true);
@@ -117,6 +185,141 @@ export function BackupPage() {
         subtitle="Cópia de segurança dos seus dados — agenda.db e WhatsApp"
       />
       <div className="page-stack flex-1 min-h-0 overflow-auto px-4 pb-4 space-y-4">
+        {auto && autoForm && (
+          <div className="est-card p-4 max-w-2xl w-full space-y-4">
+            <h2 className="m-0 text-base font-semibold flex items-center gap-2">
+              <CalendarClock className="h-5 w-5" />
+              Backup automático diário
+            </h2>
+            <p className="m-0 text-sm text-[var(--text-2)]">
+              Uma vez por dia, a partir da hora escolhida, o servidor guarda um .zip
+              completo (banco, anexos, WhatsApp). Ficam só os mais recentes. Se a
+              pasta escolhida não estiver disponível (ex.: pendrive fora), salva na
+              pasta padrão.
+            </p>
+            <label className="flex items-center gap-2 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                className="h-4 w-4"
+                checked={autoForm.ativo}
+                onChange={(e) => setAutoForm({ ...autoForm, ativo: e.target.checked })}
+              />
+              Fazer backup automático todo dia
+            </label>
+            <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
+              <label className="text-sm">
+                <span className="block mb-1 text-[var(--muted)]">Unidade (servidor)</span>
+                <select
+                  className="legacy-input w-full"
+                  value={unidadeAtual}
+                  onChange={(e) => escolherUnidade(e.target.value)}
+                >
+                  <option value="">Padrão</option>
+                  {auto.unidades.map((u) => (
+                    <option key={u.letra} value={u.letra}>
+                      {u.letra}
+                      {u.livre != null ? ` (${formatBytes(u.livre)} livres)` : ""}
+                    </option>
+                  ))}
+                  {unidadeAtual &&
+                    !auto.unidades.some((u) => u.letra === unidadeAtual) && (
+                      <option value={unidadeAtual}>{unidadeAtual} (não encontrada)</option>
+                    )}
+                </select>
+              </label>
+              <label className="text-sm">
+                <span className="block mb-1 text-[var(--muted)]">Pasta</span>
+                <input
+                  className="legacy-input w-full"
+                  value={autoForm.pasta}
+                  placeholder={auto.pasta_padrao}
+                  style={{ textTransform: "none" }}
+                  onChange={(e) => setAutoForm({ ...autoForm, pasta: e.target.value })}
+                />
+              </label>
+              <label className="text-sm">
+                <span className="block mb-1 text-[var(--muted)]">A partir de</span>
+                <select
+                  className="legacy-input w-full"
+                  value={autoForm.hora}
+                  onChange={(e) => setAutoForm({ ...autoForm, hora: Number(e.target.value) })}
+                >
+                  {Array.from({ length: 24 }, (_, h) => (
+                    <option key={h} value={h}>
+                      {String(h).padStart(2, "0")}:00
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-sm">
+                <span className="block mb-1 text-[var(--muted)]">Guardar os últimos</span>
+                <select
+                  className="legacy-input w-full"
+                  value={autoForm.manter}
+                  onChange={(e) => setAutoForm({ ...autoForm, manter: Number(e.target.value) })}
+                >
+                  {[3, 5, 7, 10, 15, 30].map((n) => (
+                    <option key={n} value={n}>
+                      {n} backups
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <p className="m-0 text-xs text-[var(--muted)]">
+              Vazio = pasta padrão: {auto.pasta_padrao}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={autoSalvando}
+                onClick={() => void salvarAuto()}
+              >
+                {autoSalvando ? "Salvando…" : "Salvar"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={autoSalvando}
+                onClick={() => setAutoForm({ ...autoForm, pasta: "" })}
+              >
+                Usar pasta padrão
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={autoRodando}
+                onClick={() => void rodarAutoAgora()}
+              >
+                {autoRodando ? "Fazendo backup…" : "Fazer agora"}
+              </button>
+            </div>
+            <div className="text-sm space-y-1">
+              <div>
+                <strong>Último:</strong>{" "}
+                {auto.status.ultimo_em
+                  ? new Date(auto.status.ultimo_em).toLocaleString("pt-BR")
+                  : "ainda não feito"}
+              </div>
+              {auto.status.ultimo_aviso && (
+                <div className="text-[var(--danger,#b91c1c)]">{auto.status.ultimo_aviso}</div>
+              )}
+              <div className="text-[var(--muted)]">Salvando em: {auto.pasta_efetiva}</div>
+            </div>
+            {auto.arquivos.length > 0 && (
+              <ul className="m-0 p-0 list-none space-y-1 text-sm">
+                {auto.arquivos.map((b) => (
+                  <li key={b.nome} className="flex justify-between gap-4">
+                    <span>{b.nome}</span>
+                    <span className="text-[var(--muted)] shrink-0">{formatBytes(b.tamanho)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         <div className="est-card p-4 max-w-2xl w-full space-y-4">
           <h2 className="m-0 text-base font-semibold flex items-center gap-2">
             <DatabaseBackup className="h-5 w-5" />

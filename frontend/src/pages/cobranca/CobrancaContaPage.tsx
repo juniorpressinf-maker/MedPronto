@@ -1,6 +1,6 @@
 import { Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useParams, useLocation, useNavigate } from "react-router-dom";
+import { useParams, useLocation, useNavigate } from "react-router-dom";
 import { ContaItemExameVinculo } from "../../components/ContaItemExameVinculo";
 import { ContaItemAdmissionalVinculo } from "../../components/ContaItemAdmissionalVinculo";
 import { VoltarButton } from "../../components/VoltarButton";
@@ -461,14 +461,6 @@ export function CobrancaContaPage() {
         {returnLabel}
       </VoltarButton>
 
-      {conta.procedimentos_sem_preco && conta.procedimentos_sem_preco.length > 0 ? (
-        <div className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-900">
-          <strong>Sem preço cadastrado para {conta.convenio_nome ?? "este convênio"}:</strong>{" "}
-          {conta.procedimentos_sem_preco.join(", ")}. Cadastre em{" "}
-          <Link to="/cobranca/precos">Cobrança › Preços</Link> (0 = gratuito). Enquanto isso a
-          conta não recebe pagamento nem fecha.
-        </div>
-      ) : null}
       {(conta.saldo_credor_centavos ?? 0) > 0 ? (
         <div className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
           Pago a mais: <strong>{formatBRL(conta.saldo_credor_centavos ?? 0)}</strong> acima do
