@@ -19,6 +19,13 @@ import {
 } from "../services/cobrancaCadastros.js";
 import { hojeIsoLocal } from "../lib/diasUteis.js";
 import {
+  TEMPLATE_ANIVERSARIO_PADRAO,
+  enviarAniversariosDoDia,
+  horaEnvioAniversario,
+  listarAniversariantes,
+  salvarHoraEnvioAniversario,
+} from "../services/whatsappAniversario.js";
+import {
   forceNewQr,
   getStatus,
   logoutWhatsApp,
@@ -68,8 +75,11 @@ whatsappRouter.get(
     const horaRow = getDb()
       .prepare(`SELECT valor FROM app_meta WHERE chave = 'whatsapp_hora_envio'`)
       .get() as { valor: string } | undefined;
+    const c = cfg as typeof cfg & { template_aniversario?: string | null };
     res.json({
       ...cfg,
+      template_aniversario: c.template_aniversario || TEMPLATE_ANIVERSARIO_PADRAO,
+      hora_aniversario: horaEnvioAniversario(),
       hora_envio_automatico: horaRow?.valor ? Number(horaRow.valor) : 17,
     });
   }),
@@ -87,9 +97,12 @@ const configSchema = z.object({
     .nullable(),
   hora_fixa_tarde: z
     .string()
-    .regex(/^d{2}:d{2}$/, "Use HH:MM")
+    .regex(/^\d{2}:\d{2}$/, "Use HH:MM")
     .optional()
     .nullable(),
+  aniversario_ativo: z.boolean().optional(),
+  template_aniversario: z.string().max(1000).optional(),
+  hora_aniversario: z.number().int().min(6).max(20).optional(),
 });
 
 function validarConfigHoraFixa(body: z.infer<typeof configSchema>): string | null {
@@ -143,6 +156,20 @@ whatsappRouter.put(
         horaFixaMsg,
         horaFixaTarde,
       );
+    if (body.aniversario_ativo !== undefined || body.template_aniversario !== undefined) {
+      const db = getDb();
+      if (body.aniversario_ativo !== undefined) {
+        db.prepare(`UPDATE config_whatsapp SET aniversario_ativo = ? WHERE id = 1`).run(
+          body.aniversario_ativo ? 1 : 0,
+        );
+      }
+      if (body.template_aniversario !== undefined) {
+        db.prepare(`UPDATE config_whatsapp SET template_aniversario = ? WHERE id = 1`).run(
+          body.template_aniversario.trim() || TEMPLATE_ANIVERSARIO_PADRAO,
+        );
+      }
+    }
+    if (body.hora_aniversario !== undefined) salvarHoraEnvioAniversario(body.hora_aniversario);
     if (body.hora_envio_automatico !== undefined) {
       getDb()
         .prepare(
@@ -277,6 +304,28 @@ whatsappRouter.post(
       usuarioId: req.usuario!.id,
       acao: "whatsapp_cron_manual",
       detalhe: `enviados=${r.enviados} erros=${r.erros}`,
+    });
+    res.json(r);
+  }),
+);
+
+/** Aniversariantes de hoje (quem recebe e quem já recebeu). */
+whatsappRouter.get(
+  "/aniversariantes",
+  asyncHandler(async (_req, res) => {
+    res.json(listarAniversariantes(hojeIsoLocal()));
+  }),
+);
+
+/** Botão "Enviar parabéns agora": manda para quem ainda não recebeu hoje. */
+whatsappRouter.post(
+  "/aniversariantes/enviar",
+  asyncHandler(async (req, res) => {
+    const r = await enviarAniversariosDoDia({ forcar: true });
+    logAcesso({
+      usuarioId: req.usuario!.id,
+      acao: "whatsapp_aniversario_manual",
+      detalhe: `enviados=${r.enviados} erros=${r.erros}${r.ignorado ? ` ignorado=${r.ignorado}` : ""}`,
     });
     res.json(r);
   }),

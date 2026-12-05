@@ -67,7 +67,8 @@ export function PacienteNovoDialog({ onFechar, onSalvo }: Props) {
             void salvar();
           }}
         >
-          {PACIENTE_CAMPOS.map((f, i) => {
+          {/* Caixas de marcar (ex.: parabéns no WhatsApp) ficam no padrão do banco; ajuste na tela Pacientes. */}
+          {PACIENTE_CAMPOS.filter((f) => f.type !== "checkbox").map((f, i) => {
             const valor = form[f.key] ?? "";
             const mudar = (v: string) => setForm((s) => ({ ...s, [f.key]: campoMaiusculo(f) ? v.toUpperCase() : v }));
             return (

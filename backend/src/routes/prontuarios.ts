@@ -306,11 +306,8 @@ prontuariosRouter.get(
          FROM prontuarios pr
          JOIN usuarios u ON u.id = pr.medico_id
          WHERE pr.paciente_id = ?`;
+    // Médico com vínculo vê o histórico do paciente com TODOS os médicos (só leitura; auditado).
     const params: unknown[] = [pacienteId];
-    if (req.usuario!.perfil === "medico") {
-      sql += ` AND pr.medico_id = ?`;
-      params.push(req.usuario!.id);
-    }
     sql += ` ORDER BY pr.data_atendimento DESC`;
     const rows = getDb().prepare(sql).all(...params) as Record<string, unknown>[];
     logAcesso({
@@ -327,7 +324,7 @@ prontuariosRouter.get(
   requireModulo("prontuario_ler", "prontuario_escrever", "fila_medico"),
   asyncHandler(async (req, res) => {
     const id = Number(req.params.id);
-    getProntuarioOrThrow(id, req);
+    getProntuarioOrThrow(id, req, "ler");
     const row = getDb()
       .prepare(`${PRONTUARIO_DETALHE_SQL} WHERE pr.id = ?`)
       .get(id) as Record<string, unknown> | undefined;

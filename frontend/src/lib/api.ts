@@ -14,15 +14,70 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Diagnóstico do terminal (04/12/2026): pedidos com falha de conexão ou > 3 s ficam guardados
+ * neste navegador e são enviados ao servidor (data/lentidao.log) quando a conexão volta.
+ */
+const CHAVE_DIAG = "medpronto_diag_terminal";
+type EventoDiag = { quando: string; tipo: "falha" | "lento"; caminho: string; ms: number };
+
+function guardarDiag(e: EventoDiag): void {
+  try {
+    const lista = JSON.parse(localStorage.getItem(CHAVE_DIAG) || "[]") as EventoDiag[];
+    lista.push(e);
+    localStorage.setItem(CHAVE_DIAG, JSON.stringify(lista.slice(-30)));
+  } catch {
+    /* sem armazenamento: ignora */
+  }
+}
+
+let enviandoDiag = false;
+function enviarDiagPendente(): void {
+  if (enviandoDiag) return;
+  let lista: EventoDiag[] = [];
+  try {
+    lista = JSON.parse(localStorage.getItem(CHAVE_DIAG) || "[]") as EventoDiag[];
+  } catch {
+    return;
+  }
+  if (!lista.length) return;
+  enviandoDiag = true;
+  fetch(`${API_BASE}/diagnostico/terminal`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ eventos: lista }),
+  })
+    .then((r) => {
+      if (r.ok) localStorage.removeItem(CHAVE_DIAG);
+    })
+    .catch(() => {})
+    .finally(() => {
+      enviandoDiag = false;
+    });
+}
+
+function horaLocal(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
   let res: Response;
+  const ini = Date.now();
+  const caminho = `${options?.method ?? "GET"} ${path.split("?")[0]}`;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       credentials: "include",
       headers: { "Content-Type": "application/json", ...options?.headers },
       ...options,
     });
+    const ms = Date.now() - ini;
+    if (ms > 3000) guardarDiag({ quando: horaLocal(), tipo: "lento", caminho, ms });
+    enviarDiagPendente();
   } catch {
+    guardarDiag({ quando: horaLocal(), tipo: "falha", caminho, ms: Date.now() - ini });
     throw new ApiError(
       "A API ainda não respondeu. Aguarde o reinício terminar ou abra o atalho do MedPronto de novo.",
       0,
@@ -197,6 +252,7 @@ export type ClinicaRow = {
   nome: string;
   cnpj_cpf: string | null;
   telefone: string | null;
+  cep?: string | null;
   endereco: string | null;
   cidade?: string | null;
   uf?: string | null;
@@ -232,6 +288,16 @@ export type BackupArquivo = {
   nome: string;
   tamanho: number;
   criado_em: string;
+};
+
+export type BackupAutoInfo = {
+  config: { ativo: boolean; pasta: string; hora: number; manter: number };
+  pasta_padrao: string;
+  pasta_efetiva: string;
+  status: { ultimo_em: string | null; ultimo_arquivo: string | null; ultimo_aviso: string | null };
+  arquivos: BackupArquivo[];
+  unidades: { letra: string; livre: number | null; total: number | null }[];
+  aviso?: string | null;
 };
 
 export type RemotoTunnelStatus = {
@@ -297,16 +363,36 @@ export function fichasDoDestino(
   return fichas.filter((f) => destinoFicha(f) === destino);
 }
 
+/** Auditoria completa (molde CliniCar): alterações com antes → depois + acessos. */
 export type AuditoriaItem = {
+  fonte: "alteracao" | "acesso";
   id: number;
   usuario_id: number | null;
   usuario_nome: string | null;
-  usuario_login: string | null;
+  usuario_login?: string | null;
   paciente_id: number | null;
   paciente_nome: string | null;
   acao: string;
+  acao_rotulo: string;
+  entidade: string | null;
+  entidade_id: number | null;
+  antes: Record<string, unknown> | null;
+  depois: Record<string, unknown> | null;
   detalhe: string | null;
+  ip: string | null;
   created_at: string;
+};
+
+export type FiltroAuditoria = {
+  q?: string;
+  acao?: string;
+  de?: string;
+  ate?: string;
+  usuario_id?: number;
+  paciente_id?: number;
+  tipo?: "alteracao" | "acesso";
+  limit?: number;
+  offset?: number;
 };
 
 export type DashboardMedicoRow = {
@@ -706,6 +792,7 @@ export const api = {
     nome: string;
     cnpj_cpf?: string;
     telefone?: string;
+    cep?: string;
     endereco?: string;
     cidade?: string;
     uf?: string;
@@ -723,6 +810,7 @@ export const api = {
     email_senha?: string;
     logo?: string;
     telefone?: string;
+    cep?: string;
     endereco?: string;
     cidade?: string;
     uf?: string;
@@ -788,29 +876,25 @@ export const api = {
       { method: "POST", body: JSON.stringify({ codigo }) },
     ),
 
-  auditoriaList: (params?: {
-    q?: string;
-    acao?: string;
-    de?: string;
-    ate?: string;
-    limit?: number;
-    offset?: number;
-  }) => {
+  auditoriaList: (params: FiltroAuditoria = {}) => {
     const qs = new URLSearchParams();
-    if (params?.q) qs.set("q", params.q);
-    if (params?.acao) qs.set("acao", params.acao);
-    if (params?.de) qs.set("de", params.de);
-    if (params?.ate) qs.set("ate", params.ate);
-    if (params?.limit != null) qs.set("limit", String(params.limit));
-    if (params?.offset != null) qs.set("offset", String(params.offset));
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== "") qs.set(k, String(v));
+    }
     const tail = qs.toString();
-    return request<{ total: number; limit: number; offset: number; itens: AuditoriaItem[] }>(
-      `/auditoria${tail ? `?${tail}` : ""}`,
-    );
+    return request<{ total: number; itens: AuditoriaItem[] }>(`/auditoria${tail ? `?${tail}` : ""}`);
   },
 
+  /** Ações (rótulo em português) e usuários para os filtros. */
+  auditoriaOpcoes: () =>
+    request<{
+      acoes: { acao: string; rotulo: string; n: number }[];
+      usuarios: { id: number; nome: string }[];
+    }>("/auditoria/opcoes"),
+
+  /** Compatibilidade: telas antigas que só listam as ações. */
   auditoriaAcoes: () =>
-    request<{ acoes: { acao: string; n: number }[] }>("/auditoria/acoes"),
+    request<{ acoes: { acao: string; rotulo: string; n: number }[] }>("/auditoria/opcoes"),
 
   remotoNetwork: () =>
     request<{
@@ -835,6 +919,13 @@ export const api = {
 
   whatsappConfigGet: () => request<WhatsAppConfig>("/whatsapp/config"),
 
+  whatsappAniversariantes: () => request<WhatsAppAniversariante[]>("/whatsapp/aniversariantes"),
+
+  whatsappAniversarioEnviar: () =>
+    request<{ enviados: number; erros: number; ignorado?: string }>("/whatsapp/aniversariantes/enviar", {
+      method: "POST",
+    }),
+
   whatsappStatus: () => request<WhatsAppPainelStatus>("/whatsapp/status"),
 
   whatsappLogout: () =>
@@ -850,6 +941,9 @@ export const api = {
     hora_fixa_ativa?: boolean;
     hora_fixa_mensagem?: string | null;
     hora_fixa_tarde?: string | null;
+    aniversario_ativo?: boolean;
+    template_aniversario?: string;
+    hora_aniversario?: number;
   }) =>
     request<{ ok: boolean }>("/whatsapp/config", {
       method: "PUT",
@@ -1051,6 +1145,17 @@ export const api = {
     request<{ ok: boolean }>(`/fichas-template/${id}`, { method: "DELETE" }),
 
   backupList: () => request<{ backups: BackupArquivo[] }>("/backup"),
+
+  backupAuto: () => request<BackupAutoInfo>("/backup/automatico"),
+
+  backupAutoSalvar: (body: BackupAutoInfo["config"]) =>
+    request<BackupAutoInfo>("/backup/automatico", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+
+  backupAutoAgora: () =>
+    request<BackupAutoInfo>("/backup/automatico/agora", { method: "POST" }),
 
   backupDownload: async (incluirUploads: boolean) => {
     const qs = incluirUploads ? "" : "?incluirUploads=0";
@@ -1802,6 +1907,19 @@ export type WhatsAppConfig = {
   hora_fixa_ativa?: number;
   hora_fixa_mensagem?: string | null;
   hora_fixa_tarde?: string | null;
+  /** Parabéns de aniversário. */
+  aniversario_ativo?: number;
+  template_aniversario?: string | null;
+  hora_aniversario?: number;
+};
+
+export type WhatsAppAniversariante = {
+  id: number;
+  nome: string;
+  telefone: string;
+  data_nasc: string;
+  idade: number | null;
+  ja_enviado: number;
 };
 
 export type WhatsAppLogRow = {

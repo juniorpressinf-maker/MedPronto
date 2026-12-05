@@ -168,3 +168,11 @@ rodados aqui (sem acesso ao terminal do PC).
   GET /api/cobranca/pendencias-anteriores.
 - Empacotador/instalador: a janela de progresso roda em thread própria
   (minimizar/restaurar funciona durante as etapas longas).
+
+6. AJUSTE 04/12/2026 — PREÇO NÃO CADASTRADO = R$ 0
+---------------------------------------------------------------------
+Por decisão do usuário, procedimento sem preço cadastrado para o
+convênio vale R$ 0 (gratuito). Retirada a trava do item [1]: a conta
+recebe e fecha normalmente, sem aviso. Continua valendo o congelamento
+de preço [2]. Observação: há um convênio "PARTICULAR" (id 5) duplicado
+do "Particular" (id 1) e sem nenhum preço — contas nele saem R$ 0.

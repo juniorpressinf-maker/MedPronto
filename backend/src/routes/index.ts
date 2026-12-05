@@ -4,6 +4,8 @@ import { admissionaisRouter } from "./admissionais.js";
 import { agendamentosRouter } from "./agendamentos.js";
 import { agendaConfigRouter } from "./agendaConfig.js";
 import { auditoriaRouter } from "./auditoria.js";
+import { auditoriaMiddleware } from "../services/auditoria.js";
+import { registrarRelatoTerminal } from "../services/monitorLentidao.js";
 import { authRouter } from "./auth.js";
 import { backupRouter } from "./backup.js";
 import { cidRouter } from "./cid.js";
@@ -29,7 +31,16 @@ import { usuariosRouter } from "./usuarios.js";
 
 export const apiRouter = Router();
 
+// Auditoria completa: toda alteração (POST/PUT/PATCH/DELETE) com antes → depois.
+apiRouter.use(auditoriaMiddleware());
 apiRouter.use(healthRouter);
+
+// Terminal relata falhas/lentidão vistas no navegador (enviado quando a conexão volta).
+apiRouter.post("/diagnostico/terminal", (req, res) => {
+  const eventos = Array.isArray(req.body?.eventos) ? req.body.eventos : [];
+  registrarRelatoTerminal(req, eventos);
+  res.status(204).end();
+});
 apiRouter.use("/dashboard", dashboardRouter);
 apiRouter.use("/auth", authRouter);
 apiRouter.use("/clinica", clinicaRouter);

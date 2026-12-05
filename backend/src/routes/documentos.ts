@@ -109,7 +109,7 @@ documentosRouter.get(
   requireModulo("receituario", "prontuario_ler"),
   asyncHandler(async (req, res) => {
     const prontuarioId = Number(req.params.prontuarioId);
-    getProntuarioOrThrow(prontuarioId, req);
+    getProntuarioOrThrow(prontuarioId, req, "ler");
     res.json(loadReceita(prontuarioId));
   }),
 );
@@ -176,7 +176,7 @@ documentosRouter.get(
   "/receita/sugestoes",
   requireModulo("receituario"),
   asyncHandler(async (req, res) => {
-    const pr = getProntuarioOrThrow(Number(req.params.prontuarioId), req);
+    const pr = getProntuarioOrThrow(Number(req.params.prontuarioId), req, "ler");
     const { q } = sugestoesQuery.parse(req.query);
     res.json({ itens: buscarCatalogo("medicamento", q, pr.medico_id) });
   }),
@@ -188,7 +188,7 @@ documentosRouter.get(
   requireModulo("receituario"),
   asyncHandler(async (req, res) => {
     const prontuarioId = Number(req.params.prontuarioId);
-    const pr = getProntuarioOrThrow(prontuarioId, req);
+    const pr = getProntuarioOrThrow(prontuarioId, req, "ler");
     const { nome } = z.object({ nome: z.string().max(200) }).parse(req.query);
     res.json({
       variacoes: memoriaPrescricao(pr.medico_id, nome),
@@ -216,7 +216,7 @@ documentosRouter.get(
   "/pedido-exame/categorias",
   requireModulo("documentos", "prontuario_ler"),
   asyncHandler(async (req, res) => {
-    getProntuarioOrThrow(Number(req.params.prontuarioId), req);
+    getProntuarioOrThrow(Number(req.params.prontuarioId), req, "ler");
     res.json({ correcoes: carregarCorrecoesExame() });
   }),
 );
@@ -238,7 +238,7 @@ documentosRouter.get(
   "/pedido-exame/sugestoes",
   requireModulo("documentos"),
   asyncHandler(async (req, res) => {
-    const pr = getProntuarioOrThrow(Number(req.params.prontuarioId), req);
+    const pr = getProntuarioOrThrow(Number(req.params.prontuarioId), req, "ler");
     const { q } = sugestoesQuery.parse(req.query);
     res.json({ itens: buscarCatalogo("exame", q, pr.medico_id) });
   }),
@@ -249,7 +249,7 @@ documentosRouter.get(
   requireModulo("receituario", "prontuario_ler"),
   asyncHandler(async (req, res) => {
     const prontuarioId = Number(req.params.prontuarioId);
-    getProntuarioOrThrow(prontuarioId, req);
+    getProntuarioOrThrow(prontuarioId, req, "ler");
     registrarUsoDocumentos(prontuarioId); // emitido: entra nas sugestões
     const row = getDocumentoContext(prontuarioId);
     if (!row) {
@@ -287,7 +287,7 @@ documentosRouter.get(
   requireModulo("documentos", "prontuario_ler"),
   asyncHandler(async (req, res) => {
     const prontuarioId = Number(req.params.prontuarioId);
-    getProntuarioOrThrow(prontuarioId, req);
+    getProntuarioOrThrow(prontuarioId, req, "ler");
     const atestado = getDb()
       .prepare(`SELECT * FROM atestados WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
       .get(prontuarioId);
@@ -345,7 +345,7 @@ documentosRouter.get(
   requireModulo("documentos", "prontuario_ler"),
   asyncHandler(async (req, res) => {
     const prontuarioId = Number(req.params.prontuarioId);
-    getProntuarioOrThrow(prontuarioId, req);
+    getProntuarioOrThrow(prontuarioId, req, "ler");
     const row = getDocumentoContext(prontuarioId);
     if (!row) {
       res.status(404).json({ error: "Prontuário não encontrado" });
@@ -380,7 +380,7 @@ documentosRouter.get(
   requireModulo("documentos", "prontuario_ler"),
   asyncHandler(async (req, res) => {
     const prontuarioId = Number(req.params.prontuarioId);
-    getProntuarioOrThrow(prontuarioId, req);
+    getProntuarioOrThrow(prontuarioId, req, "ler");
     const pedido = getDb()
       .prepare(`SELECT * FROM pedidos_exame WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
       .get(prontuarioId);
@@ -443,7 +443,7 @@ documentosRouter.get(
   requireModulo("documentos", "prontuario_ler"),
   asyncHandler(async (req, res) => {
     const prontuarioId = Number(req.params.prontuarioId);
-    getProntuarioOrThrow(prontuarioId, req);
+    getProntuarioOrThrow(prontuarioId, req, "ler");
     registrarUsoDocumentos(prontuarioId); // emitido: entra nas sugestões
     const row = getDocumentoContext(prontuarioId);
     if (!row) {
@@ -492,7 +492,7 @@ documentosRouter.get(
   ),
   asyncHandler(async (req, res) => {
     const prontuarioId = Number(req.params.prontuarioId);
-    getProntuarioOrThrow(prontuarioId, req);
+    getProntuarioOrThrow(prontuarioId, req, "ler");
     const documentos = await listarDocumentosLote(prontuarioId, req);
     res.json({ documentos });
   }),
@@ -508,7 +508,7 @@ documentosRouter.get(
   ),
   asyncHandler(async (req, res) => {
     const prontuarioId = Number(req.params.prontuarioId);
-    const pr = getProntuarioOrThrow(prontuarioId, req);
+    const pr = getProntuarioOrThrow(prontuarioId, req, "ler");
     registrarUsoDocumentos(prontuarioId); // emitido: entra nas sugestões
     try {
       const { pdf, incluidos } = await gerarDocumentosLotePdf(prontuarioId, req);
@@ -537,7 +537,7 @@ documentosRouter.get(
   requireModulo("prontuario_ler", "prontuario_escrever"),
   asyncHandler(async (req, res) => {
     const prontuarioId = Number(req.params.prontuarioId);
-    getProntuarioOrThrow(prontuarioId, req);
+    getProntuarioOrThrow(prontuarioId, req, "ler");
 
     const row = getDb()
       .prepare(

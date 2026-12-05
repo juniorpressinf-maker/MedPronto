@@ -75,6 +75,14 @@ export const PACIENTE_CAMPOS: CadastroField[] = [
     rows: 2,
   },
   {
+    key: "aceita_aniversario",
+    label: "Recebe parabéns no WhatsApp",
+    type: "checkbox",
+    defaultChecked: true,
+    colSpan: 2,
+    hint: "Desmarque se o paciente não quer a mensagem de aniversário.",
+  },
+  {
     key: "medicacoes_uso",
     label: "Medicações em uso",
     type: "textarea",
@@ -94,5 +102,5 @@ export const PACIENTE_CAMPOS: CadastroField[] = [
 
 /** Mesma regra do CadastroSimples: texto livre vai em maiúsculas. */
 export function campoMaiusculo(f: CadastroField): boolean {
-  return f.type !== "email" && f.type !== "tel" && f.type !== "date";
+  return f.type !== "email" && f.type !== "tel" && f.type !== "date" && f.type !== "checkbox";
 }

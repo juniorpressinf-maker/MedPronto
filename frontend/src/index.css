@@ -4694,37 +4694,49 @@ textarea.legacy-input {
   gap: 1rem;
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow-y: auto;
+  padding-top: 0.25rem;
+}
+/* A página rola inteira: nenhum quadro encolhe nem corta (o QR aparece/some sem empurrar nada para fora). */
+.wa-page > * {
+  flex-shrink: 0;
+}
+.wa-page .cfg-card,
+.wa-page .cfg-card__body {
+  overflow: visible;
 }
 .wa-page__row {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(280px, 1fr);
   gap: 1rem;
-  align-items: stretch;
-  min-height: 0;
-  flex: 1 1 auto;
+  align-items: start;
 }
 .wa-page__confirm {
   min-width: 0;
 }
-.wa-page__confirm .cfg-card__body {
-  overflow: auto;
-}
-.wa-page__logs {
+/* Últimos envios: altura fixa com rolagem própria, para a lista não esticar a página. */
+.wa-page .wa-page__logs {
   min-width: 0;
-  min-height: 0;
-  max-height: min(70vh, 42rem);
+  overflow: hidden;
+  max-height: 34rem;
 }
-.wa-page__logs-body {
+.wa-page .wa-page__logs-body {
   overflow: auto;
   flex: 1 1 auto;
+  min-height: 0;
+}
+/* Campos de hora (número) curtos, não a largura toda. */
+.wa-page input[type="number"].legacy-input {
+  width: 6rem;
+  max-width: 6rem;
+  display: inline-block;
 }
 @media (max-width: 1100px) {
   .wa-page__row {
     grid-template-columns: 1fr;
   }
-  .wa-page__logs {
-    max-height: min(40vh, 22rem);
+  .wa-page .wa-page__logs {
+    max-height: 22rem;
   }
 }
 .cfg-card--empresa {

@@ -912,7 +912,7 @@ function Backup-MedProntoInstall {
             }
         }
 
-        foreach ($rel in @('uploads', 'auth')) {
+        foreach ($rel in @('uploads', 'auth', 'auditoria-arquivo')) {
             $src = Join-Path $dataDir $rel
             if (-not (Test-Path -LiteralPath $src)) { continue }
             $dest = Join-Path $destData $rel

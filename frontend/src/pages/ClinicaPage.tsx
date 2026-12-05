@@ -14,6 +14,7 @@ function rowToForm(r: {
   nome: string;
   cnpj_cpf: string | null;
   telefone: string | null;
+  cep?: string | null;
   endereco: string | null;
   cidade?: string | null;
   uf?: string | null;
@@ -24,6 +25,7 @@ function rowToForm(r: {
     nome: String(r.nome ?? "").trim().toUpperCase(),
     cnpj_cpf: String(r.cnpj_cpf ?? "").trim(),
     telefone: String(r.telefone ?? "").trim(),
+    cep: String(r.cep ?? "").trim(),
     endereco: String(r.endereco ?? "").trim(),
     cidade: String(r.cidade ?? "").trim(),
     uf: String(r.uf ?? "").trim(),
@@ -71,6 +73,7 @@ export function ClinicaPage() {
         email_senha: data.email_senha || undefined,
         logo: data.logo,
         telefone: data.telefone.trim() || undefined,
+        cep: data.cep.replace(/\D/g, ""),
         endereco: data.endereco.trim() || undefined,
         cidade: data.cidade.trim(),
         uf: data.uf.trim(),

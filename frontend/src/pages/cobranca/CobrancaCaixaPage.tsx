@@ -215,11 +215,6 @@ export function CobrancaCaixaPage() {
                           </td>
                           <td>
                             {p.paciente_nome}
-                            {p.sem_preco ? (
-                              <span className="block text-xs text-amber-900">
-                                Procedimento sem preço
-                              </span>
-                            ) : null}
                           </td>
                           <td className="text-sm">{p.procedimentos_nomes || "—"}</td>
                           <td>{p.convenio_nome ?? "—"}</td>

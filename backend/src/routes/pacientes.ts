@@ -77,6 +77,12 @@ const pacienteBody = z.object({
   alergias: z.string().max(2000).optional(),
   medicacoes_uso: z.string().max(2000).optional(),
   observacoes_clinicas: z.string().max(4000).optional(),
+  /** Parabéns no WhatsApp. Ausente = não mexe (padrão do banco: aceita). */
+  // Aceita true/false ou 1/0 (telas que reenviam o registro inteiro mandam o número do banco).
+  aceita_aniversario: z
+    .union([z.boolean(), z.number().int().min(0).max(1)])
+    .transform((v) => Boolean(v))
+    .optional(),
 });
 
 pacientesRouter.get(
@@ -85,7 +91,7 @@ pacientesRouter.get(
     const q = String(req.query.q ?? "").trim();
     let sql = `SELECT id, nome, data_nasc, cpf, nome_mae, telefone, email,
                       endereco, numero, bairro, cidade, uf, fone_emergencia,
-                      alergias, medicacoes_uso, observacoes_clinicas,
+                      alergias, medicacoes_uso, observacoes_clinicas, aceita_aniversario,
                       created_at, updated_at,
                       (SELECT COUNT(*) FROM exames_anexos e
                         WHERE e.paciente_id = pacientes.id) AS exames_qtd
@@ -137,8 +143,8 @@ pacientesRouter.post(
         .prepare(
           `INSERT INTO pacientes (nome, data_nasc, cpf, nome_mae, telefone, email,
            endereco, numero, bairro, cidade, uf, fone_emergencia,
-           alergias, medicacoes_uso, observacoes_clinicas)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           alergias, medicacoes_uso, observacoes_clinicas, aceita_aniversario)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           body.nome.trim(),
@@ -156,6 +162,7 @@ pacientesRouter.post(
           body.alergias?.trim() || null,
           body.medicacoes_uso?.trim() || null,
           body.observacoes_clinicas?.trim() || null,
+          body.aceita_aniversario === false ? 0 : 1,
         );
       const created = db
         .prepare(`SELECT * FROM pacientes WHERE id = ?`)
@@ -201,6 +208,7 @@ pacientesRouter.put(
            telefone = ?, email = ?,
            endereco = ?, numero = ?, bairro = ?, cidade = ?, uf = ?, fone_emergencia = ?,
            alergias = ?, medicacoes_uso = ?, observacoes_clinicas = ?,
+           aceita_aniversario = COALESCE(?, aceita_aniversario),
            updated_at = datetime('now', 'localtime') WHERE id = ?`,
         )
         .run(
@@ -220,6 +228,7 @@ pacientesRouter.put(
           body.alergias?.trim() || null,
           body.medicacoes_uso?.trim() || null,
           body.observacoes_clinicas?.trim() || null,
+          body.aceita_aniversario === undefined ? null : body.aceita_aniversario ? 1 : 0,
           id,
         );
       if (info.changes === 0) {

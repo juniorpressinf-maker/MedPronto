@@ -5,7 +5,6 @@ import { convenioExigeGuia, CONVENIO_PARTICULAR_ID } from "./cobrancaCadastros.j
 import { logAcesso } from "./logAcesso.js";
 import {
   FORMAS_PAGAMENTO,
-  assertContaSemProcedimentoSemPreco,
   assertContaTemItensCobraveis,
   carregarGuiaConvenio,
   obterContaDetalhe,
@@ -61,8 +60,6 @@ export function registrarPagamento(
 
   const conta = getContaRow(contaId, db);
   assertContaRecebePagamento(conta);
-  // Auditoria 26/11 [1]: com procedimento sem preço o saldo sairia menor do que o devido.
-  assertContaSemProcedimentoSemPreco(contaId, db);
 
   // B2 [8]: não aceita pagar mais do que o saldo (evita saldo negativo e arrecadado inflado).
   const saldo = obterContaDetalhe(contaId, db).saldo_pendente_centavos;
@@ -162,9 +159,7 @@ export function fecharConta(
   let status: string;
 
   assertContaTemItensCobraveis(contaId, db);
-  if (modo !== "isento") {
-    assertContaSemProcedimentoSemPreco(contaId, db);
-  }
+  // Sem preço cadastrado = R$ 0 (decisão do usuário, 04/12): não trava recebimento nem fechamento.
 
   if (modo === "isento") {
     const motivo = dados.motivo?.trim();

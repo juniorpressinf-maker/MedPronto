@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { CadastroSimples } from "../components/CadastroSimples";
 import { ImpressaoPreferencia } from "../components/ImpressaoPreferencia";
 import { api, type PreferenciaImpressao } from "../lib/api";
@@ -42,8 +42,58 @@ function ImpressaoDoMedico(props: {
   );
 }
 
+/** Padrão do banco para médico novo (cabeçalho da clínica; margens do timbrado 45/30 mm). */
+const IMPRESSAO_PADRAO: PreferenciaImpressao = {
+  impressao_timbrado: 0,
+  timbrado_topo_mm: 45,
+  timbrado_rodape_mm: 30,
+};
+
+/** Impressão no cadastro de médico novo: grava logo depois de criar o médico. */
+function ImpressaoNovoMedico(props: {
+  valor: PreferenciaImpressao;
+  setValor: (p: PreferenciaImpressao) => void;
+}) {
+  const { setValor } = props;
+  useEffect(
+    () => () => setValor(IMPRESSAO_PADRAO), // saiu da inclusão: volta ao padrão
+    [setValor],
+  );
+  return <ImpressaoPreferencia noCadastro valor={props.valor} onMudar={setValor} />;
+}
+
+function BlocoImpressao(props: { children: ReactNode; inclusao?: boolean }) {
+  return (
+    <div className="mt-3">
+      <h3 className="text-sm font-semibold mb-2">Impressão dos documentos do atendimento</h3>
+      {props.children}
+      <p className="text-xs text-[var(--muted)] mt-1 mb-0">
+        Receita, atestado, pedido de exame e consulta. Grava ao clicar em «
+        {props.inclusao ? "Salvar" : "Salvar alterações"}». O médico também pode trocar na tela de
+        atendimento.
+      </p>
+    </div>
+  );
+}
+
 export function MedicosPage() {
   const [impressao, setImpressao] = useState<EstadoImpressao | null>(null);
+  const [impressaoNova, setImpressaoNova] = useState<PreferenciaImpressao>(IMPRESSAO_PADRAO);
+  const pendenteNovo =
+    !impressao && !igual(impressaoNova, IMPRESSAO_PADRAO)
+      ? {
+          dirty: true,
+          salvar: async (idCriado?: number) => {
+            if (!idCriado) return;
+            await api.medicoImpressaoSalvar(idCriado, {
+              impressao_timbrado: Boolean(impressaoNova.impressao_timbrado),
+              timbrado_topo_mm: impressaoNova.timbrado_topo_mm,
+              timbrado_rodape_mm: impressaoNova.timbrado_rodape_mm,
+            });
+            setImpressaoNova(IMPRESSAO_PADRAO);
+          },
+        }
+      : null;
   const extraPendente =
     impressao && !igual(impressao.original, impressao.atual)
       ? {
@@ -58,7 +108,7 @@ export function MedicosPage() {
             setImpressao({ editId: impressao.editId, original: salvo, atual: salvo });
           },
         }
-      : null;
+      : pendenteNovo;
 
   return (
     <CadastroSimples
@@ -135,14 +185,14 @@ export function MedicosPage() {
         },
       ]}
       formExtra={({ editId }) => (
-        <div className="mt-3">
-          <h3 className="text-sm font-semibold mb-2">Impressão dos documentos do atendimento</h3>
+        <BlocoImpressao>
           <ImpressaoDoMedico key={editId} editId={editId} estado={impressao} setEstado={setImpressao} />
-          <p className="text-xs text-[var(--muted)] mt-1 mb-0">
-            Receita, atestado, pedido de exame e consulta. Grava ao clicar em «Salvar alterações». O médico
-            também pode trocar na tela de atendimento.
-          </p>
-        </div>
+        </BlocoImpressao>
+      )}
+      formExtraInclusao={() => (
+        <BlocoImpressao inclusao>
+          <ImpressaoNovoMedico valor={impressaoNova} setValor={setImpressaoNova} />
+        </BlocoImpressao>
       )}
       listColumns={[
         { key: "nome", label: "Nome" },
