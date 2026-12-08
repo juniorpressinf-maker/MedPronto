@@ -58,16 +58,19 @@ function pode(req: Request, ...modulos: Modulo[]): boolean {
   return modulos.some((m) => usuarioTemModulo(u.id, perfil, m));
 }
 
-function loadReceita(prontuarioId: number) {
-  const receita = getDb()
-    .prepare(`SELECT * FROM receitas WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
-    .get(prontuarioId) as { id: number; observacoes: string | null } | undefined;
-  if (!receita) return null;
-  const itens = getDb()
-    .prepare(`SELECT * FROM receita_itens WHERE receita_id = ? ORDER BY id`)
-    .all(receita.id);
-  if (!itens.length) return null;
-  return { receita, itens };
+/** Todas as receitas do atendimento (com itens), na ordem em que foram feitas. */
+function loadReceitas(prontuarioId: number) {
+  const receitas = getDb()
+    .prepare(`SELECT * FROM receitas WHERE prontuario_id = ? ORDER BY id`)
+    .all(prontuarioId) as { id: number; observacoes: string | null }[];
+  const out: { receita: { id: number; observacoes: string | null }; itens: unknown[] }[] = [];
+  for (const receita of receitas) {
+    const itens = getDb()
+      .prepare(`SELECT * FROM receita_itens WHERE receita_id = ? ORDER BY id`)
+      .all(receita.id);
+    if (itens.length) out.push({ receita, itens });
+  }
+  return out;
 }
 
 async function pdfConsulta(prontuarioId: number): Promise<Buffer | null> {
@@ -120,20 +123,27 @@ async function pdfConsulta(prontuarioId: number): Promise<Buffer | null> {
 async function pdfReceita(prontuarioId: number): Promise<Buffer | null> {
   const row = getDocumentoContext(prontuarioId);
   if (!row) return null;
-  const loaded = loadReceita(prontuarioId);
-  if (!loaded) return null;
-  return gerarPdfReceita(
-    ctxFromRow(row),
-    loaded.itens as {
-      medicamento: string;
-      dosagem?: string | null;
-      via?: string | null;
-      posologia?: string | null;
-      quantidade?: string | null;
-      duracao_dias?: number | null;
-    }[],
-    loaded.receita.observacoes,
-  );
+  const lista = loadReceitas(prontuarioId);
+  if (!lista.length) return null;
+  // Cada receita na sua folha (não junta os medicamentos de receitas diferentes).
+  const pdfs: Buffer[] = [];
+  for (const loaded of lista) {
+    pdfs.push(
+      await gerarPdfReceita(
+        ctxFromRow(row),
+        loaded.itens as {
+          medicamento: string;
+          dosagem?: string | null;
+          via?: string | null;
+          posologia?: string | null;
+          quantidade?: string | null;
+          duracao_dias?: number | null;
+        }[],
+        loaded.receita.observacoes,
+      ),
+    );
+  }
+  return pdfs.length === 1 ? pdfs[0] : mesclarPdfs(pdfs);
 }
 
 async function pdfAtestado(prontuarioId: number): Promise<Buffer | null> {
@@ -156,26 +166,33 @@ async function pdfAtestado(prontuarioId: number): Promise<Buffer | null> {
 async function pdfPedidoExame(prontuarioId: number): Promise<Buffer | null> {
   const row = getDocumentoContext(prontuarioId);
   if (!row) return null;
-  const pedido = getDb()
-    .prepare(`SELECT * FROM pedidos_exame WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
-    .get(prontuarioId) as
-    | {
-        exames_solicitados: string;
-        observacoes: string | null;
-        observacoes_imagem: string | null;
-        cid_codigo: string | null;
-        cid_descricao: string | null;
-      }
-    | undefined;
-  if (!pedido?.exames_solicitados?.trim()) return null;
-  return gerarPdfPedidoExame(
-    ctxFromRow(row),
-    pedido.exames_solicitados,
-    pedido.observacoes,
-    { codigo: pedido.cid_codigo, descricao: pedido.cid_descricao },
-    carregarCorrecoesExame(),
-    pedido.observacoes_imagem,
-  );
+  // Todos os pedidos do atendimento ("Novo pedido"), cada um nas suas folhas.
+  const pedidos = getDb()
+    .prepare(`SELECT * FROM pedidos_exame WHERE prontuario_id = ? ORDER BY id`)
+    .all(prontuarioId) as {
+    exames_solicitados: string;
+    observacoes: string | null;
+    observacoes_imagem: string | null;
+    cid_codigo: string | null;
+    cid_descricao: string | null;
+  }[];
+  const correcoes = carregarCorrecoesExame();
+  const pdfs: Buffer[] = [];
+  for (const pedido of pedidos) {
+    if (!pedido.exames_solicitados?.trim()) continue;
+    pdfs.push(
+      await gerarPdfPedidoExame(
+        ctxFromRow(row),
+        pedido.exames_solicitados,
+        pedido.observacoes,
+        { codigo: pedido.cid_codigo, descricao: pedido.cid_descricao },
+        correcoes,
+        pedido.observacoes_imagem,
+      ),
+    );
+  }
+  if (!pdfs.length) return null;
+  return pdfs.length === 1 ? pdfs[0] : mesclarPdfs(pdfs);
 }
 
 async function temConsultaPdf(prontuarioId: number): Promise<boolean> {
@@ -216,7 +233,7 @@ async function temConsultaPdf(prontuarioId: number): Promise<boolean> {
 }
 
 function temReceitaPdf(prontuarioId: number): boolean {
-  return loadReceita(prontuarioId) != null;
+  return loadReceitas(prontuarioId).length > 0;
 }
 
 function temAtestadoPdf(prontuarioId: number): boolean {
@@ -228,12 +245,13 @@ function temAtestadoPdf(prontuarioId: number): boolean {
 }
 
 function temPedidoPdf(prontuarioId: number): boolean {
-  const pedido = getDb()
-    .prepare(
-      `SELECT exames_solicitados FROM pedidos_exame WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`,
-    )
-    .get(prontuarioId) as { exames_solicitados: string } | undefined;
-  return Boolean(pedido?.exames_solicitados?.trim());
+  return Boolean(
+    getDb()
+      .prepare(
+        `SELECT 1 FROM pedidos_exame WHERE prontuario_id = ? AND trim(exames_solicitados) <> '' LIMIT 1`,
+      )
+      .get(prontuarioId),
+  );
 }
 
 export async function listarDocumentosLote(

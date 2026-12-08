@@ -199,11 +199,16 @@ export function AtendimentoPage() {
       podeDocumentos ? api.atestadoGet(prontuarioId).catch(() => null) : Promise.resolve(null),
     ]);
     setMarcas({
-      receita: r?.itens.filter((i) => i.medicamento?.trim()).length ?? 0,
-      pedido:
-        p?.pedido?.exames_solicitados
-          ?.split(/\r?\n/)
-          .filter((l) => l.trim()).length ?? 0,
+      // Soma todas as receitas do atendimento ("Nova receita" cria outra).
+      receita: r?.receitas?.length
+        ? r.receitas.reduce((t, x) => t + x.total_itens, 0)
+        : (r?.itens.filter((i) => i.medicamento?.trim()).length ?? 0),
+      // Soma todos os pedidos do atendimento ("Novo pedido" cria outro).
+      pedido: p?.pedidos?.length
+        ? p.pedidos.reduce((t, x) => t + x.total_exames, 0)
+        : (p?.pedido?.exames_solicitados
+            ?.split(/\r?\n/)
+            .filter((l) => l.trim()).length ?? 0),
       atestado: Boolean(a?.atestado),
     });
   }, [prontuarioId, podeReceita, podeDocumentos]);

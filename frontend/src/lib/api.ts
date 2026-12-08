@@ -1472,20 +1472,23 @@ export const api = {
   prontuarioFinalizar: (id: number) =>
     request<{ ok: boolean }>(`/prontuarios/${id}/finalizar`, { method: "POST" }),
 
-  receitaGet: (prontuarioId: number) =>
-    request<{
-      receita: { id: number; observacoes: string | null } | null;
-      itens: ReceitaItem[];
-    }>(`/prontuarios/${prontuarioId}/receita`),
+  /** Sem receitaId: a mais recente do atendimento. */
+  receitaGet: (prontuarioId: number, receitaId?: number | null) =>
+    request<ReceitaResposta>(
+      `/prontuarios/${prontuarioId}/receita${receitaId ? `?receita_id=${receitaId}` : ""}`,
+    ),
 
+  /** receita_id: grava nela; nova: cria outra receita no mesmo atendimento. */
   receitaSave: (
     prontuarioId: number,
-    body: { observacoes?: string | null; itens: ReceitaItem[] },
-  ) =>
-    request<{
-      receita: { id: number; observacoes: string | null } | null;
+    body: {
+      observacoes?: string | null;
       itens: ReceitaItem[];
-    }>(`/prontuarios/${prontuarioId}/receita`, {
+      receita_id?: number | null;
+      nova?: boolean;
+    },
+  ) =>
+    request<ReceitaResposta>(`/prontuarios/${prontuarioId}/receita`, {
       method: "PUT",
       body: JSON.stringify(body),
     }),
@@ -1550,12 +1553,16 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
-  receitaPdf: (prontuarioId: number, antes?: () => Promise<void>) =>
-    openPdf(`/prontuarios/${prontuarioId}/receita/pdf`, antes),
+  /** Sem receitaId: todas as receitas do atendimento, cada uma na sua folha. */
+  receitaPdf: (prontuarioId: number, antes?: () => Promise<void>, receitaId?: number | null) =>
+    openPdf(
+      `/prontuarios/${prontuarioId}/receita/pdf${receitaId ? `?receita_id=${receitaId}` : ""}`,
+      antes,
+    ),
 
-  /** Imprimir no atendimento: abre direto a janela da impressora. */
-  receitaImprimir: (prontuarioId: number, antes?: () => Promise<void>) =>
-    printPdf(`/prontuarios/${prontuarioId}/receita/pdf`, antes),
+  /** Imprimir no atendimento: abre direto a janela da impressora (só a receita da tela). */
+  receitaImprimir: (prontuarioId: number, receitaId?: number | null) =>
+    printPdf(`/prontuarios/${prontuarioId}/receita/pdf${receitaId ? `?receita_id=${receitaId}` : ""}`),
 
   atestadoGet: (prontuarioId: number) =>
     request<{ atestado: Atestado | null }>(`/prontuarios/${prontuarioId}/atestado`),
@@ -1572,9 +1579,10 @@ export const api = {
   atestadoImprimir: (prontuarioId: number, antes?: () => Promise<void>) =>
     printPdf(`/prontuarios/${prontuarioId}/atestado/pdf`, antes),
 
-  pedidoExameGet: (prontuarioId: number) =>
-    request<{ pedido: PedidoExame | null }>(
-      `/prontuarios/${prontuarioId}/pedido-exame`,
+  /** Sem pedidoId: o mais recente do atendimento. */
+  pedidoExameGet: (prontuarioId: number, pedidoId?: number | null) =>
+    request<PedidoExameResposta>(
+      `/prontuarios/${prontuarioId}/pedido-exame${pedidoId ? `?pedido_id=${pedidoId}` : ""}`,
     ),
 
   /** Categoria (lab / imagem) corrigida pelo médico, por exame (chave = nome sem acento). */
@@ -1589,17 +1597,26 @@ export const api = {
       { method: "PUT", body: JSON.stringify({ nome, categoria }) },
     ),
 
-  pedidoExameSave: (prontuarioId: number, body: Partial<PedidoExame>) =>
-    request<{ pedido: PedidoExame }>(`/prontuarios/${prontuarioId}/pedido-exame`, {
+  /** pedido_id: grava nele; novo: cria outro pedido no mesmo atendimento. */
+  pedidoExameSave: (
+    prontuarioId: number,
+    body: Partial<PedidoExame> & { pedido_id?: number | null; novo?: boolean },
+  ) =>
+    request<PedidoExameResposta>(`/prontuarios/${prontuarioId}/pedido-exame`, {
       method: "PUT",
       body: JSON.stringify(body),
     }),
 
-  pedidoExamePdf: (prontuarioId: number, antes?: () => Promise<void>) =>
-    openPdf(`/prontuarios/${prontuarioId}/pedido-exame/pdf`, antes),
+  /** Sem pedidoId: todos os pedidos do atendimento, cada um nas suas folhas. */
+  pedidoExamePdf: (prontuarioId: number, antes?: () => Promise<void>, pedidoId?: number | null) =>
+    openPdf(
+      `/prontuarios/${prontuarioId}/pedido-exame/pdf${pedidoId ? `?pedido_id=${pedidoId}` : ""}`,
+      antes,
+    ),
 
-  pedidoExameImprimir: (prontuarioId: number, antes?: () => Promise<void>) =>
-    printPdf(`/prontuarios/${prontuarioId}/pedido-exame/pdf`, antes),
+  /** Imprimir no atendimento: só o pedido da tela. */
+  pedidoExameImprimir: (prontuarioId: number, pedidoId?: number | null) =>
+    printPdf(`/prontuarios/${prontuarioId}/pedido-exame/pdf${pedidoId ? `?pedido_id=${pedidoId}` : ""}`),
 
   consultaPdf: (prontuarioId: number) =>
     openPdf(`/prontuarios/${prontuarioId}/consulta/pdf`),
@@ -1994,6 +2011,19 @@ export type ProntuarioDetalhe = Prontuario & {
   medico_crm?: string | null;
 };
 
+export type ReceitaResumo = {
+  id: number;
+  data_emissao: string;
+  total_itens: number;
+  resumo: string | null;
+};
+
+export type ReceitaResposta = {
+  receita: { id: number; observacoes: string | null } | null;
+  itens: ReceitaItem[];
+  receitas: ReceitaResumo[];
+};
+
 export type ReceitaItem = {
   id?: number;
   medicamento: string;
@@ -2033,6 +2063,18 @@ export type Atestado = {
   cid_codigo?: string | null;
   cid_descricao?: string | null;
   texto_livre?: string | null;
+};
+
+export type PedidoExameResumo = {
+  id: number;
+  data_emissao: string;
+  total_exames: number;
+  resumo: string;
+};
+
+export type PedidoExameResposta = {
+  pedido: PedidoExame | null;
+  pedidos: PedidoExameResumo[];
 };
 
 export type PedidoExame = {

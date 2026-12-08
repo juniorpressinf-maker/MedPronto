@@ -440,9 +440,11 @@ export function registrarUsoDocumentos(prontuarioId: number, db: Database.Databa
       )
       .all(prontuarioId) as { medicamento: string }[]
   ).map((r) => r.medicamento);
-  const pedido = db
-    .prepare(`SELECT exames_solicitados FROM pedidos_exame WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
-    .get(prontuarioId) as { exames_solicitados: string } | undefined;
+  // Todos os pedidos do atendimento ("Novo pedido" cria outro).
+  const pedidos = db
+    .prepare(`SELECT exames_solicitados FROM pedidos_exame WHERE prontuario_id = ? ORDER BY id`)
+    .all(prontuarioId) as { exames_solicitados: string }[];
+  const pedido = { exames_solicitados: pedidos.map((p) => p.exames_solicitados).join("\n") };
   db.transaction(() => {
     registrarUsoProntuario(db, "medicamento", prontuarioId, pr.medico_id, meds);
     registrarUsoProntuario(db, "exame", prontuarioId, pr.medico_id, examesDoTexto(pedido?.exames_solicitados ?? ""));

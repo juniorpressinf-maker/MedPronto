@@ -28,6 +28,7 @@ import {
   registrarUsoDocumentos,
 } from "../services/catalogoNomes.js";
 import { carregarCorrecoesExame, salvarCorrecaoExame } from "../services/exameCategoria.js";
+import { mesclarPdfs } from "../services/documentosLote.js";
 import {
   gerarDocumentosLotePdf,
   listarDocumentosLote,
@@ -49,6 +50,10 @@ const receitaItemSchema = z.object({
 const receitaBodySchema = z.object({
   observacoes: z.string().max(2000).optional().nullable(),
   itens: z.array(receitaItemSchema).max(30),
+  /** Receita que está sendo editada (o atendimento pode ter várias). */
+  receita_id: z.number().int().positive().optional().nullable(),
+  /** true: grava como receita nova (botão "Nova receita"). */
+  nova: z.boolean().optional(),
 });
 
 const atestadoBodySchema = z.object({
@@ -65,7 +70,49 @@ const pedidoBodySchema = z.object({
   observacoes_imagem: z.string().max(2000).optional().nullable(),
   cid_codigo: z.string().max(10).optional().nullable(),
   cid_descricao: z.string().max(500).optional().nullable(),
+  /** Pedido que está sendo editado (o atendimento pode ter vários). */
+  pedido_id: z.number().int().positive().optional().nullable(),
+  /** true: grava como pedido novo (botão "Novo pedido"). */
+  novo: z.boolean().optional(),
 });
+
+/**
+ * Um atendimento pode ter vários pedidos ("Novo pedido" depois de imprimir):
+ * cada um sai sozinho, sem repetir os exames dos anteriores.
+ */
+function listarPedidos(prontuarioId: number) {
+  return (
+    getDb()
+      .prepare(
+        `SELECT id, data_emissao, exames_solicitados FROM pedidos_exame
+          WHERE prontuario_id = ? ORDER BY id`,
+      )
+      .all(prontuarioId) as { id: number; data_emissao: string; exames_solicitados: string }[]
+  ).map((p) => {
+    const exames = p.exames_solicitados.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    return {
+      id: p.id,
+      data_emissao: p.data_emissao,
+      total_exames: exames.length,
+      resumo: exames.slice(0, 3).join(", "),
+    };
+  });
+}
+
+/** Sem `pedidoId`: o mais recente. Com `pedidoId` de outro atendimento: 404. */
+function loadPedido(prontuarioId: number, pedidoId?: number) {
+  const pedido = pedidoId
+    ? getDb().prepare(`SELECT * FROM pedidos_exame WHERE id = ? AND prontuario_id = ?`).get(pedidoId, prontuarioId)
+    : getDb()
+        .prepare(`SELECT * FROM pedidos_exame WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
+        .get(prontuarioId);
+  if (pedidoId && !pedido) {
+    throw Object.assign(new Error("Pedido não encontrado neste atendimento"), { status: 404 });
+  }
+  return { pedido: pedido ?? null, pedidos: listarPedidos(prontuarioId) };
+}
+
+const pedidoIdQuery = z.object({ pedido_id: z.coerce.number().int().positive().optional() });
 
 function ctxFromRow(row: NonNullable<ReturnType<typeof getDocumentoContext>>) {
   return {
@@ -88,21 +135,48 @@ function ctxFromRow(row: NonNullable<ReturnType<typeof getDocumentoContext>>) {
   };
 }
 
-function loadReceita(prontuarioId: number) {
-  const receita = getDb()
-    .prepare(`SELECT * FROM receitas WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
-    .get(prontuarioId) as
-    | {
-        id: number;
-        observacoes: string | null;
-      }
-    | undefined;
-  if (!receita) return { receita: null, itens: [] };
+/**
+ * Um atendimento pode ter várias receitas ("Nova receita" depois de imprimir):
+ * cada uma sai sozinha, sem repetir os medicamentos das anteriores.
+ */
+function listarReceitas(prontuarioId: number) {
+  return getDb()
+    .prepare(
+      `SELECT r.id, r.data_emissao,
+              (SELECT COUNT(*) FROM receita_itens ri WHERE ri.receita_id = r.id) AS total_itens,
+              (SELECT group_concat(medicamento, ', ') FROM
+                 (SELECT medicamento FROM receita_itens ri WHERE ri.receita_id = r.id ORDER BY ri.id LIMIT 3)
+              ) AS resumo
+         FROM receitas r
+        WHERE r.prontuario_id = ?
+        ORDER BY r.id`,
+    )
+    .all(prontuarioId) as { id: number; data_emissao: string; total_itens: number; resumo: string | null }[];
+}
+
+/** Sem `receitaId`: a mais recente. Com `receitaId` de outro atendimento: 404. */
+function loadReceita(prontuarioId: number, receitaId?: number) {
+  const receita = (
+    receitaId
+      ? getDb()
+          .prepare(`SELECT * FROM receitas WHERE id = ? AND prontuario_id = ?`)
+          .get(receitaId, prontuarioId)
+      : getDb()
+          .prepare(`SELECT * FROM receitas WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
+          .get(prontuarioId)
+  ) as { id: number; observacoes: string | null } | undefined;
+  if (receitaId && !receita) {
+    throw Object.assign(new Error("Receita não encontrada neste atendimento"), { status: 404 });
+  }
+  const receitas = listarReceitas(prontuarioId);
+  if (!receita) return { receita: null, itens: [], receitas };
   const itens = getDb()
     .prepare(`SELECT * FROM receita_itens WHERE receita_id = ? ORDER BY id`)
     .all(receita.id);
-  return { receita, itens };
+  return { receita, itens, receitas };
 }
+
+const receitaIdQuery = z.object({ receita_id: z.coerce.number().int().positive().optional() });
 
 documentosRouter.get(
   "/receita",
@@ -110,7 +184,8 @@ documentosRouter.get(
   asyncHandler(async (req, res) => {
     const prontuarioId = Number(req.params.prontuarioId);
     getProntuarioOrThrow(prontuarioId, req, "ler");
-    res.json(loadReceita(prontuarioId));
+    const { receita_id } = receitaIdQuery.parse(req.query);
+    res.json(loadReceita(prontuarioId, receita_id));
   }),
 );
 
@@ -123,9 +198,20 @@ documentosRouter.put(
     assertConsultaEditavel(prontuarioId);
     const body = receitaBodySchema.parse(req.body);
     const db = getDb();
-    const existing = db
-      .prepare(`SELECT id FROM receitas WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
-      .get(prontuarioId) as { id: number } | undefined;
+    // receita_id: grava nela. nova: cria outra receita. Nenhum: a mais recente (compatível).
+    const existing = body.nova
+      ? undefined
+      : body.receita_id
+        ? (db
+            .prepare(`SELECT id FROM receitas WHERE id = ? AND prontuario_id = ?`)
+            .get(body.receita_id, prontuarioId) as { id: number } | undefined)
+        : (db
+            .prepare(`SELECT id FROM receitas WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
+            .get(prontuarioId) as { id: number } | undefined);
+    if (body.receita_id && !body.nova && !existing) {
+      res.status(404).json({ error: "Receita não encontrada neste atendimento" });
+      return;
+    }
 
     const tx = db.transaction(() => {
       let receitaId: number;
@@ -162,8 +248,8 @@ documentosRouter.put(
       }
       return receitaId;
     });
-    tx();
-    res.json(loadReceita(prontuarioId));
+    const salvaId = tx();
+    res.json(loadReceita(prontuarioId, salvaId));
   }),
 );
 
@@ -256,23 +342,33 @@ documentosRouter.get(
       res.status(404).json({ error: "Prontuário não encontrado" });
       return;
     }
-    const { receita, itens } = loadReceita(prontuarioId);
-    if (!receita || itens.length === 0) {
+    const { receita_id } = receitaIdQuery.parse(req.query);
+    // Com receita_id: só ela (tela da receita). Sem: todas do atendimento, cada uma na sua folha (histórico).
+    const ids = receita_id ? [receita_id] : listarReceitas(prontuarioId).map((r) => r.id);
+    const pdfs: Buffer[] = [];
+    for (const id of ids) {
+      const { receita, itens } = loadReceita(prontuarioId, id);
+      if (!receita || itens.length === 0) continue;
+      pdfs.push(
+        await gerarPdfReceita(
+          ctxFromRow(row),
+          itens as {
+            medicamento: string;
+            dosagem?: string | null;
+            via?: string | null;
+            posologia?: string | null;
+            quantidade?: string | null;
+            duracao_dias?: number | null;
+          }[],
+          receita.observacoes,
+        ),
+      );
+    }
+    if (!pdfs.length) {
       res.status(400).json({ error: "Salve a receita com ao menos um medicamento" });
       return;
     }
-    const pdf = await gerarPdfReceita(
-      ctxFromRow(row),
-      itens as {
-        medicamento: string;
-        dosagem?: string | null;
-        via?: string | null;
-        posologia?: string | null;
-        quantidade?: string | null;
-        duracao_dias?: number | null;
-      }[],
-      receita.observacoes,
-    );
+    const pdf = pdfs.length === 1 ? pdfs[0] : await mesclarPdfs(pdfs);
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader(
       "Content-Disposition",
@@ -381,10 +477,8 @@ documentosRouter.get(
   asyncHandler(async (req, res) => {
     const prontuarioId = Number(req.params.prontuarioId);
     getProntuarioOrThrow(prontuarioId, req, "ler");
-    const pedido = getDb()
-      .prepare(`SELECT * FROM pedidos_exame WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
-      .get(prontuarioId);
-    res.json({ pedido: pedido ?? null });
+    const { pedido_id } = pedidoIdQuery.parse(req.query);
+    res.json(loadPedido(prontuarioId, pedido_id));
   }),
 );
 
@@ -397,11 +491,22 @@ documentosRouter.put(
     assertConsultaEditavel(prontuarioId);
     const body = pedidoBodySchema.parse(req.body);
     const db = getDb();
-    const existing = db
-      .prepare(`SELECT id FROM pedidos_exame WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
-      .get(prontuarioId) as { id: number } | undefined;
+    // pedido_id: grava nele. novo: cria outro pedido. Nenhum: o mais recente (compatível).
+    const existing = body.novo
+      ? undefined
+      : body.pedido_id
+        ? (db
+            .prepare(`SELECT id FROM pedidos_exame WHERE id = ? AND prontuario_id = ?`)
+            .get(body.pedido_id, prontuarioId) as { id: number } | undefined)
+        : (db
+            .prepare(`SELECT id FROM pedidos_exame WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
+            .get(prontuarioId) as { id: number } | undefined);
+    if (body.pedido_id && !body.novo && !existing) {
+      res.status(404).json({ error: "Pedido não encontrado neste atendimento" });
+      return;
+    }
 
-    db.transaction(() => {
+    const salvoId = db.transaction((): number => {
       if (existing) {
         db.prepare(
           `UPDATE pedidos_exame SET exames_solicitados = ?, observacoes = ?, observacoes_imagem = ?,
@@ -414,8 +519,9 @@ documentosRouter.put(
           body.cid_descricao?.trim() || null,
           existing.id,
         );
+        return existing.id;
       } else {
-        db.prepare(
+        const info = db.prepare(
           `INSERT INTO pedidos_exame (prontuario_id, paciente_id, medico_id, exames_solicitados, observacoes,
            observacoes_imagem, cid_codigo, cid_descricao)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -429,12 +535,10 @@ documentosRouter.put(
           body.cid_codigo?.trim() || null,
           body.cid_descricao?.trim() || null,
         );
+        return Number(info.lastInsertRowid);
       }
     })();
-    const pedido = db
-      .prepare(`SELECT * FROM pedidos_exame WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
-      .get(prontuarioId);
-    res.json({ pedido });
+    res.json(loadPedido(prontuarioId, salvoId));
   }),
 );
 
@@ -450,29 +554,38 @@ documentosRouter.get(
       res.status(404).json({ error: "Prontuário não encontrado" });
       return;
     }
-    const pedido = getDb()
-      .prepare(`SELECT * FROM pedidos_exame WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
-      .get(prontuarioId) as
-      | {
+    const { pedido_id } = pedidoIdQuery.parse(req.query);
+    // Com pedido_id: só ele (tela do pedido). Sem: todos do atendimento, cada um nas suas folhas (histórico).
+    const ids = pedido_id ? [pedido_id] : listarPedidos(prontuarioId).map((p) => p.id);
+    const correcoes = carregarCorrecoesExame();
+    const pdfs: Buffer[] = [];
+    for (const id of ids) {
+      const pedido = loadPedido(prontuarioId, id).pedido as
+        | {
           exames_solicitados: string;
           observacoes: string | null;
           observacoes_imagem: string | null;
           cid_codigo: string | null;
           cid_descricao: string | null;
         }
-      | undefined;
-    if (!pedido?.exames_solicitados?.trim()) {
+        | null;
+      if (!pedido?.exames_solicitados?.trim()) continue;
+      pdfs.push(
+        await gerarPdfPedidoExame(
+          ctxFromRow(row),
+          pedido.exames_solicitados,
+          pedido.observacoes,
+          { codigo: pedido.cid_codigo, descricao: pedido.cid_descricao },
+          correcoes,
+          pedido.observacoes_imagem,
+        ),
+      );
+    }
+    if (!pdfs.length) {
       res.status(400).json({ error: "Salve o pedido de exame antes de gerar o PDF" });
       return;
     }
-    const pdf = await gerarPdfPedidoExame(
-      ctxFromRow(row),
-      pedido.exames_solicitados,
-      pedido.observacoes,
-      { codigo: pedido.cid_codigo, descricao: pedido.cid_descricao },
-      carregarCorrecoesExame(),
-      pedido.observacoes_imagem,
-    );
+    const pdf = pdfs.length === 1 ? pdfs[0] : await mesclarPdfs(pdfs);
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader(
       "Content-Disposition",

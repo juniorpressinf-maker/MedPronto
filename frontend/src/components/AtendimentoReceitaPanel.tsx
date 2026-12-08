@@ -3,7 +3,15 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { DocAcoes } from "./DocAcoes";
 import { NomeAutocomplete } from "./NomeAutocomplete";
 
-import { ApiError, PdfCancelado, api, type ReceitaItem, type VariacaoPrescricao } from "../lib/api";
+import { Plus } from "lucide-react";
+import {
+  ApiError,
+  api,
+  type ReceitaItem,
+  type ReceitaResposta,
+  type ReceitaResumo,
+  type VariacaoPrescricao,
+} from "../lib/api";
 
 import { snapshotForm } from "../lib/formDirty";
 import { upperPrompt } from "../lib/upperPrompt";
@@ -37,6 +45,9 @@ const linhaVazia = (i: ReceitaItem) =>
   !i.medicamento.trim() && !i.dosagem && !i.via && !i.posologia && !i.quantidade && i.duracao_dias == null;
 
 /** Sugestões do campo Via (igual ao Clinicar). */
+/** Abas das receitas do atendimento: o mesmo estilo das abas do sistema, só menores. */
+const ABA_RECEITA = { minHeight: "2.25rem", padding: "0.35rem 1rem", fontSize: "0.95rem" } as const;
+
 const VIAS = ["ORAL", "SUBLINGUAL", "TÓPICA", "INALATÓRIA", "NASAL", "OFTÁLMICA", "OTOLÓGICA", "RETAL", "VAGINAL", "INTRAMUSCULAR", "SUBCUTÂNEA", "ENDOVENOSA"];
 
 function snapshotReceita(observacoes: string, itens: ReceitaItem[]) {
@@ -120,6 +131,19 @@ export function AtendimentoReceitaPanel({ prontuarioId, pacienteNome, somenteLei
   const [, setSaved] = useState(false);
   const painelRef = useRef<HTMLDivElement>(null);
   /**
+   * Receita da tela. O atendimento pode ter várias ("Nova receita" depois de imprimir):
+   * cada uma imprime só os seus medicamentos. null = receita nova ainda não gravada.
+   */
+  const [receitaId, setReceitaIdState] = useState<number | null>(null);
+  const receitaIdRef = useRef<number | null>(null);
+  const setReceitaId = (id: number | null) => {
+    receitaIdRef.current = id;
+    setReceitaIdState(id);
+  };
+  const [receitas, setReceitas] = useState<ReceitaResumo[]>([]);
+  /** Um salvamento por vez: evita criar duas receitas novas (automático + imprimir juntos). */
+  const filaSalvar = useRef<Promise<unknown>>(Promise.resolve());
+  /**
    * Igual ao pedido de exames: a linha nova só abre quando o medicamento da última
    * linha fica pronto (escolhido na lista ou ao sair do campo) — não a cada letra.
    */
@@ -131,6 +155,19 @@ export function AtendimentoReceitaPanel({ prontuarioId, pacienteNome, somenteLei
   const comLinhaFinal = (rows: ReceitaItem[]) =>
     rows.length ? (somenteLeitura ? rows : [...rows, ITEM_VAZIO()]) : [ITEM_VAZIO()];
 
+  /** Põe na tela a receita que veio do servidor. */
+  const mostrarReceita = (r: ReceitaResposta) => {
+    const obs = r.receita?.observacoes ?? "";
+    const rows = comLinhaFinal(r.itens);
+    setObservacoes(obs);
+    setItens(rows);
+    setBaseline(snapshotReceita(obs, rows));
+    setSaved(Boolean(r.receita?.id));
+    setReceitaId(r.receita?.id ?? null);
+    setReceitas(r.receitas ?? []);
+    setMemoria({});
+  };
+
   useEffect(() => {
     let active = true;
     const vazio = [ITEM_VAZIO()];
@@ -138,17 +175,14 @@ export function AtendimentoReceitaPanel({ prontuarioId, pacienteNome, somenteLei
     setItens(vazio);
     setBaseline(snapshotReceita("", vazio));
     setSaved(false);
+    setReceitaId(null);
+    setReceitas([]);
 
     void (async () => {
       try {
         const r = await api.receitaGet(prontuarioId);
         if (!active) return;
-        const obs = r.receita?.observacoes ?? "";
-        const rows = comLinhaFinal(r.itens);
-        setObservacoes(obs);
-        setItens(rows);
-        setBaseline(snapshotReceita(obs, rows));
-        setSaved(Boolean(r.receita?.id));
+        mostrarReceita(r);
         focarCampoInicial(painelRef.current);
       } catch (e) {
         if (!active) return;
@@ -173,7 +207,13 @@ export function AtendimentoReceitaPanel({ prontuarioId, pacienteNome, somenteLei
 
 
 
-  const salvar = async (silencioso = false): Promise<boolean> => {
+  const salvar = (silencioso = false): Promise<boolean> => {
+    const p = filaSalvar.current.then(() => salvarAgora(silencioso));
+    filaSalvar.current = p.catch(() => undefined);
+    return p;
+  };
+
+  const salvarAgora = async (silencioso = false): Promise<boolean> => {
 
     const validos = itens.filter((i) => i.medicamento.trim());
 
@@ -189,7 +229,16 @@ export function AtendimentoReceitaPanel({ prontuarioId, pacienteNome, somenteLei
 
     try {
 
-      await api.receitaSave(prontuarioId, { observacoes, itens: validos });
+      const idAtual = receitaIdRef.current;
+      const r = await api.receitaSave(prontuarioId, {
+        observacoes,
+        itens: validos,
+        receita_id: idAtual,
+        nova: idAtual == null,
+      });
+      // Receita nova: daqui em diante grava sempre nela (não cria outra a cada salvamento).
+      setReceitaId(r.receita?.id ?? null);
+      setReceitas(r.receitas ?? []);
       if (silencioso) {
         // Automático: não recarrega (não mexe no que o médico está digitando).
         setBaseline(snapshotReceita(observacoes, itens));
@@ -199,13 +248,7 @@ export function AtendimentoReceitaPanel({ prontuarioId, pacienteNome, somenteLei
       }
 
       onMudou?.();
-      const r = await api.receitaGet(prontuarioId);
-      const obs = r.receita?.observacoes ?? "";
-      const rows = comLinhaFinal(r.itens);
-      setObservacoes(obs);
-      setItens(rows);
-      setBaseline(snapshotReceita(obs, rows));
-      setSaved(Boolean(r.receita?.id));
+      mostrarReceita(r);
       return true;
 
     } catch (e) {
@@ -238,18 +281,43 @@ export function AtendimentoReceitaPanel({ prontuarioId, pacienteNome, somenteLei
   const imprimir = async () => {
     try {
       // Com alteração não salva: salva antes (o PDF sai do que está gravado).
-      // Abre direto a janela da impressora (igual ao Clinicar).
-      await api.receitaImprimir(
-        prontuarioId,
-        dirty
-          ? async () => {
-              if (!(await salvar())) throw new PdfCancelado();
-            }
-          : undefined,
-      );
+      // Abre direto a janela da impressora (igual ao Clinicar). Só ESTA receita.
+      if (dirty || receitaIdRef.current == null) {
+        if (!(await salvar())) return;
+      }
+      await api.receitaImprimir(prontuarioId, receitaIdRef.current);
     } catch (e) {
-      if (e instanceof PdfCancelado) return;
       void msg.error(e instanceof ApiError ? e.message : "Erro ao gerar PDF");
+    }
+  };
+
+  /** Grava o que está na tela (se tiver algo) antes de trocar de receita. */
+  const guardarAntesDeTrocar = async (): Promise<boolean> => {
+    if (!dirty) return true;
+    if (!itens.some((i) => i.medicamento.trim())) return true; // nada para guardar
+    return salvar();
+  };
+
+  /** "Nova receita": folha em branco; a anterior fica guardada e sai sozinha. */
+  const novaReceita = async () => {
+    if (!(await guardarAntesDeTrocar())) return;
+    const vazio = [ITEM_VAZIO()];
+    setObservacoes("");
+    setItens(vazio);
+    setBaseline(snapshotReceita("", vazio));
+    setSaved(false);
+    setReceitaId(null);
+    setMemoria({});
+    focarCampoInicial(painelRef.current);
+  };
+
+  const abrirReceita = async (id: number) => {
+    if (id === receitaIdRef.current) return;
+    if (!(await guardarAntesDeTrocar())) return;
+    try {
+      mostrarReceita(await api.receitaGet(prontuarioId, id));
+    } catch (e) {
+      void msg.error(e instanceof ApiError ? e.message : "Erro ao abrir a receita");
     }
   };
 
@@ -400,6 +468,37 @@ export function AtendimentoReceitaPanel({ prontuarioId, pacienteNome, somenteLei
         <span>{pacienteNome}</span>
       </header>
       {somenteLeitura ? <p className="doc-aviso">Consulta finalizada: receita só para leitura e impressão.</p> : null}
+      {receitas.length > 1 || (receitas.length === 1 && receitaId == null) || (!somenteLeitura && receitaId != null) ? (
+        <nav className="cc-abas receita__abas flex-wrap items-center"
+          style={{ gap: "0.5rem", marginBottom: "0.5rem" }} aria-label="Receitas deste atendimento">
+          {receitas.map((r, i) => (
+            <button
+              key={r.id}
+              type="button"
+              className={`cc-aba${r.id === receitaId ? " cc-aba--ativa" : ""}`}
+              style={ABA_RECEITA}
+              title={r.resumo ?? ""}
+              onClick={() => void abrirReceita(r.id)}
+            >
+              Receita {i + 1}
+              <small> ({r.total_itens})</small>
+            </button>
+          ))}
+          {receitaId == null && receitas.length > 0 ? (
+            <span className="cc-aba cc-aba--ativa" style={ABA_RECEITA}>Receita {receitas.length + 1} (nova)</span>
+          ) : null}
+          {!somenteLeitura && receitaId != null ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm ml-auto"
+              title="Abre uma receita em branco. A atual fica guardada e imprime sozinha."
+              onClick={() => void novaReceita()}
+            >
+              <Plus className="h-4 w-4" /> Nova receita
+            </button>
+          ) : null}
+        </nav>
+      ) : null}
       <datalist id={`receita-vias-${prontuarioId}`}>
         {VIAS.map((v) => (
           <option key={v} value={v} />

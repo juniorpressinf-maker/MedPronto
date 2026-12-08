@@ -2,7 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CidAutocomplete } from "./CidAutocomplete";
 import { DocAcoes } from "./DocAcoes";
 import { NomeAutocomplete } from "./NomeAutocomplete";
-import { ApiError, PdfCancelado, api, type PedidoExame } from "../lib/api";
+import { Plus } from "lucide-react";
+import {
+  ApiError,
+  api,
+  type PedidoExame,
+  type PedidoExameResposta,
+  type PedidoExameResumo,
+} from "../lib/api";
 import { upperPrompt } from "../lib/upperPrompt";
 import {
   CATEGORIA_EXAME_LABEL,
@@ -31,6 +38,9 @@ const VAZIO = (): PedidoExame => ({
   cid_codigo: "",
   cid_descricao: "",
 });
+
+/** Abas dos pedidos do atendimento: o mesmo estilo das abas do sistema, só menores. */
+const ABA_PEDIDO = { minHeight: "2.25rem", padding: "0.35rem 1rem", fontSize: "0.95rem" } as const;
 
 /** Linhas em branco não contam como alteração. */
 const snapshot = (f: PedidoExame) =>
@@ -69,6 +79,19 @@ export function AtendimentoPedidoPanel({
   /** Categoria corrigida pelo médico (lab / imagem), por exame. */
   const [correcoes, setCorrecoes] = useState<Record<string, CategoriaExame>>({});
   const focoApos = useRef<number | null>(null);
+  /**
+   * Pedido da tela. O atendimento pode ter vários ("Novo pedido" depois de imprimir):
+   * cada um imprime só os seus exames. null = pedido novo ainda não gravado.
+   */
+  const [pedidoId, setPedidoIdState] = useState<number | null>(null);
+  const pedidoIdRef = useRef<number | null>(null);
+  const setPedidoId = (id: number | null) => {
+    pedidoIdRef.current = id;
+    setPedidoIdState(id);
+  };
+  const [pedidos, setPedidos] = useState<PedidoExameResumo[]>([]);
+  /** Um salvamento por vez: evita criar dois pedidos novos (automático + imprimir juntos). */
+  const filaSalvar = useRef<Promise<unknown>>(Promise.resolve());
 
   const focarLinha = (i: number) =>
     requestAnimationFrame(() => {
@@ -108,20 +131,29 @@ export function AtendimentoPedidoPanel({
     [linhas, correcoes],
   );
 
+  /** Põe na tela o pedido que veio do servidor. */
+  const mostrarPedido = (r: PedidoExameResposta) => {
+    const p = r.pedido ?? VAZIO();
+    setForm(p);
+    // sempre uma linha em branco no fim para o próximo exame
+    setLinhas(p.exames_solicitados ? [...p.exames_solicitados.split(/\r?\n/), ""] : [""]);
+    setBaseline(snapshot(p));
+    setPedidoId(r.pedido?.id ?? null);
+    setPedidos(r.pedidos ?? []);
+  };
+
   useEffect(() => {
     let vivo = true;
     setForm(VAZIO());
     setLinhas([""]);
     setBaseline("");
+    setPedidoId(null);
+    setPedidos([]);
     void (async () => {
       try {
         const r = await api.pedidoExameGet(prontuarioId);
         if (!vivo) return;
-        const p = r.pedido ?? VAZIO();
-        setForm(p);
-        // sempre uma linha em branco no fim para o próximo exame
-        setLinhas(p.exames_solicitados ? [...p.exames_solicitados.split(/\r?\n/), ""] : [""]);
-        setBaseline(snapshot(p));
+        mostrarPedido(r);
         focarLinha(0);
       } catch (e) {
         if (vivo) void msg.error(e instanceof ApiError ? e.message : "Erro ao carregar o pedido");
@@ -158,7 +190,13 @@ export function AtendimentoPedidoPanel({
 
   const dirty = useMemo(() => baseline !== "" && snapshot(form) !== baseline, [form, baseline]);
 
-  const salvar = async (silencioso = false): Promise<boolean> => {
+  const salvar = (silencioso = false): Promise<boolean> => {
+    const p = filaSalvar.current.then(() => salvarAgora(silencioso));
+    filaSalvar.current = p.catch(() => undefined);
+    return p;
+  };
+
+  const salvarAgora = async (silencioso = false): Promise<boolean> => {
     if (somenteLeitura) return false;
     const dados = paraSalvar(form);
     if (!dados.exames_solicitados.trim()) {
@@ -167,7 +205,19 @@ export function AtendimentoPedidoPanel({
     }
     if (!silencioso) setSaving(true);
     try {
-      await api.pedidoExameSave(prontuarioId, dados);
+      const idAtual = pedidoIdRef.current;
+      const r = await api.pedidoExameSave(prontuarioId, {
+        exames_solicitados: dados.exames_solicitados,
+        observacoes: dados.observacoes,
+        observacoes_imagem: dados.observacoes_imagem,
+        cid_codigo: dados.cid_codigo,
+        cid_descricao: dados.cid_descricao,
+        pedido_id: idAtual,
+        novo: idAtual == null,
+      });
+      // Pedido novo: daqui em diante grava sempre nele (não cria outro a cada salvamento).
+      setPedidoId(r.pedido?.id ?? null);
+      setPedidos(r.pedidos ?? []);
       setBaseline(snapshot(form));
       onMudou?.();
       return true;
@@ -189,18 +239,41 @@ export function AtendimentoPedidoPanel({
   const imprimir = async () => {
     try {
       // Com alteração não salva: salva antes (o PDF sai do que está gravado).
-      // Abre direto a janela da impressora (igual ao Clinicar).
-      await api.pedidoExameImprimir(
-        prontuarioId,
-        dirty
-          ? async () => {
-              if (!(await salvar())) throw new PdfCancelado();
-            }
-          : undefined,
-      );
+      // Abre direto a janela da impressora (igual ao Clinicar). Só ESTE pedido.
+      if (dirty || pedidoIdRef.current == null) {
+        if (!(await salvar())) return;
+      }
+      await api.pedidoExameImprimir(prontuarioId, pedidoIdRef.current);
     } catch (e) {
-      if (e instanceof PdfCancelado) return;
       void msg.error(e instanceof ApiError ? e.message : "Erro ao gerar PDF");
+    }
+  };
+
+  /** Grava o que está na tela (se tiver exame) antes de trocar de pedido. */
+  const guardarAntesDeTrocar = async (): Promise<boolean> => {
+    if (!dirty) return true;
+    if (!paraSalvar(form).exames_solicitados.trim()) return true; // nada para guardar
+    return salvar();
+  };
+
+  /** "Novo pedido": folha em branco; o anterior fica guardado e sai sozinho. */
+  const novoPedido = async () => {
+    if (!(await guardarAntesDeTrocar())) return;
+    const v = VAZIO();
+    setForm(v);
+    setLinhas([""]);
+    setBaseline(snapshot(v));
+    setPedidoId(null);
+    focarLinha(0);
+  };
+
+  const abrirPedido = async (id: number) => {
+    if (id === pedidoIdRef.current) return;
+    if (!(await guardarAntesDeTrocar())) return;
+    try {
+      mostrarPedido(await api.pedidoExameGet(prontuarioId, id));
+    } catch (e) {
+      void msg.error(e instanceof ApiError ? e.message : "Erro ao abrir o pedido");
     }
   };
 
@@ -211,6 +284,42 @@ export function AtendimentoPedidoPanel({
         <span>{pacienteNome}</span>
       </header>
       {somenteLeitura ? <p className="doc-aviso">Consulta finalizada: pedido só para leitura e impressão.</p> : null}
+      {pedidos.length > 1 || (pedidos.length === 1 && pedidoId == null) || (!somenteLeitura && pedidoId != null) ? (
+        <nav
+          className="cc-abas pedido__abas flex-wrap items-center"
+          style={{ gap: "0.5rem", marginBottom: "0.5rem" }}
+          aria-label="Pedidos deste atendimento"
+        >
+          {pedidos.map((p, i) => (
+            <button
+              key={p.id}
+              type="button"
+              className={`cc-aba${p.id === pedidoId ? " cc-aba--ativa" : ""}`}
+              style={ABA_PEDIDO}
+              title={p.resumo}
+              onClick={() => void abrirPedido(p.id)}
+            >
+              Pedido {i + 1}
+              <small> ({p.total_exames})</small>
+            </button>
+          ))}
+          {pedidoId == null && pedidos.length > 0 ? (
+            <span className="cc-aba cc-aba--ativa" style={ABA_PEDIDO}>
+              Pedido {pedidos.length + 1} (novo)
+            </span>
+          ) : null}
+          {!somenteLeitura && pedidoId != null ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm ml-auto"
+              title="Abre um pedido em branco. O atual fica guardado e imprime sozinho."
+              onClick={() => void novoPedido()}
+            >
+              <Plus className="h-4 w-4" /> Novo pedido
+            </button>
+          ) : null}
+        </nav>
+      ) : null}
       <label className="doc-rotulo">
         Exames solicitados <small>(Enter vai para o próximo)</small>
       </label>
