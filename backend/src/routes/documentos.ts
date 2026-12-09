@@ -5,6 +5,7 @@ import { getDb } from "../db/index.js";
 import { asyncHandler } from "../middleware/asyncHandler.js";
 import {
   gerarPdfAtestado,
+  gerarPdfRelatorio,
   gerarPdfConsulta,
   gerarPdfPedidoExame,
   gerarPdfReceita,
@@ -18,7 +19,11 @@ import {
   getDocumentoContext,
   getProntuarioOrThrow,
 } from "../services/prontuarioAccess.js";
-import { assertConsultaEditavel, isConsultaEncerrada } from "../services/consultaEncerrada.js";
+import {
+  assertConsultaEditavel,
+  isConsultaEncerrada,
+  loadFlagsProntuario,
+} from "../services/consultaEncerrada.js";
 import { logAcesso } from "../services/logAcesso.js";
 import {
   buscarCatalogo,
@@ -28,7 +33,8 @@ import {
   registrarUsoDocumentos,
 } from "../services/catalogoNomes.js";
 import { carregarCorrecoesExame, salvarCorrecaoExame } from "../services/exameCategoria.js";
-import { mesclarPdfs } from "../services/documentosLote.js";
+import { mesclarPdfs, pdfAtestados } from "../services/documentosLote.js";
+import { limparHtmlProntuario } from "../services/textoFormatado.js";
 import {
   gerarDocumentosLotePdf,
   listarDocumentosLote,
@@ -442,31 +448,15 @@ documentosRouter.get(
   asyncHandler(async (req, res) => {
     const prontuarioId = Number(req.params.prontuarioId);
     getProntuarioOrThrow(prontuarioId, req, "ler");
-    const row = getDocumentoContext(prontuarioId);
-    if (!row) {
-      res.status(404).json({ error: "Prontuário não encontrado" });
+    const q = z.object({ atestado_id: z.coerce.number().int().positive().optional() }).parse(req.query);
+    // Com atestado_id: só ele. Sem: todos do atendimento, cada um na sua folha (histórico).
+    const pdf = await pdfAtestados(prontuarioId, q.atestado_id);
+    if (!pdf) {
+      res.status(400).json({ error: "Nenhum atestado para imprimir" });
       return;
     }
-    const atestado = getDb()
-      .prepare(`SELECT * FROM atestados WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
-      .get(prontuarioId) as
-      | {
-          dias_afastamento: number | null;
-          cid_codigo: string | null;
-          cid_descricao: string | null;
-          texto_livre: string | null;
-        }
-      | undefined;
-    if (!atestado) {
-      res.status(400).json({ error: "Salve o atestado antes de gerar o PDF" });
-      return;
-    }
-    const pdf = await gerarPdfAtestado(ctxFromRow(row), atestado);
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader(
-      "Content-Disposition",
-      `inline; filename="atestado-${prontuarioId}.pdf"`,
-    );
+    res.setHeader("Content-Disposition", `inline; filename="atestado-${prontuarioId}.pdf"`);
     res.send(pdf);
   }),
 );
@@ -716,5 +706,476 @@ documentosRouter.get(
       `inline; filename="consulta-${prontuarioId}.pdf"`,
     );
     res.send(pdf);
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Relatório / laudo do atendimento (vários por atendimento, cada um sai sozinho)
+// ---------------------------------------------------------------------------
+
+const relatorioBodySchema = z.object({
+  titulo: z.string().max(120).optional().nullable(),
+  texto_html: z.string().max(200_000),
+  cid_codigo: z.string().max(20).optional().nullable(),
+  cid_descricao: z.string().max(500).optional().nullable(),
+  /** Relatório que está sendo editado. */
+  relatorio_id: z.number().int().positive().optional().nullable(),
+  /** true: grava como relatório novo (botão "Novo relatório"). */
+  novo: z.boolean().optional(),
+});
+
+const relatorioIdQuery = z.object({ relatorio_id: z.coerce.number().int().positive().optional() });
+
+function listarRelatorios(prontuarioId: number) {
+  return getDb()
+    .prepare(
+      `SELECT id, titulo, data_emissao FROM relatorios WHERE prontuario_id = ? ORDER BY id`,
+    )
+    .all(prontuarioId) as { id: number; titulo: string; data_emissao: string }[];
+}
+
+/** Sem `relatorioId`: o mais recente. Com `relatorioId` de outro atendimento: 404. */
+function loadRelatorio(prontuarioId: number, relatorioId?: number) {
+  const relatorio = relatorioId
+    ? getDb().prepare(`SELECT * FROM relatorios WHERE id = ? AND prontuario_id = ?`).get(relatorioId, prontuarioId)
+    : getDb()
+        .prepare(`SELECT * FROM relatorios WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
+        .get(prontuarioId);
+  if (relatorioId && !relatorio) {
+    throw Object.assign(new Error("Relatório não encontrado neste atendimento"), { status: 404 });
+  }
+  return { relatorio: relatorio ?? null, relatorios: listarRelatorios(prontuarioId) };
+}
+
+documentosRouter.get(
+  "/relatorio",
+  requireModulo("documentos", "prontuario_ler"),
+  asyncHandler(async (req, res) => {
+    const prontuarioId = Number(req.params.prontuarioId);
+    getProntuarioOrThrow(prontuarioId, req, "ler");
+    const { relatorio_id } = relatorioIdQuery.parse(req.query);
+    res.json(loadRelatorio(prontuarioId, relatorio_id));
+  }),
+);
+
+documentosRouter.put(
+  "/relatorio",
+  requireModulo("documentos"),
+  asyncHandler(async (req, res) => {
+    const prontuarioId = Number(req.params.prontuarioId);
+    const pr = getProntuarioOrThrow(prontuarioId, req);
+    assertConsultaEditavel(prontuarioId);
+    const body = relatorioBodySchema.parse(req.body);
+    const db = getDb();
+    const existing = body.novo
+      ? undefined
+      : body.relatorio_id
+        ? (db
+            .prepare(`SELECT id FROM relatorios WHERE id = ? AND prontuario_id = ?`)
+            .get(body.relatorio_id, prontuarioId) as { id: number } | undefined)
+        : (db
+            .prepare(`SELECT id FROM relatorios WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
+            .get(prontuarioId) as { id: number } | undefined);
+    if (body.relatorio_id && !body.novo && !existing) {
+      res.status(404).json({ error: "Relatório não encontrado neste atendimento" });
+      return;
+    }
+    const titulo = body.titulo?.trim() || "RELATÓRIO MÉDICO";
+    const html = limparHtmlProntuario(body.texto_html);
+    const cidCodigo = body.cid_codigo?.trim() || null;
+    const cidDescricao = body.cid_descricao?.trim() || null;
+    let salvoId: number;
+    if (existing) {
+      db.prepare(
+        `UPDATE relatorios SET titulo = ?, texto_html = ?, cid_codigo = ?, cid_descricao = ?,
+                atualizado_em = datetime('now', 'localtime')
+          WHERE id = ?`,
+      ).run(titulo, html, cidCodigo, cidDescricao, existing.id);
+      salvoId = existing.id;
+    } else {
+      const info = db
+        .prepare(
+          `INSERT INTO relatorios (prontuario_id, paciente_id, medico_id, titulo, texto_html, cid_codigo, cid_descricao)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(prontuarioId, pr.paciente_id, pr.medico_id, titulo, html, cidCodigo, cidDescricao);
+      salvoId = Number(info.lastInsertRowid);
+    }
+    res.json(loadRelatorio(prontuarioId, salvoId));
+  }),
+);
+
+documentosRouter.get(
+  "/relatorio/pdf",
+  requireModulo("documentos", "prontuario_ler"),
+  asyncHandler(async (req, res) => {
+    const prontuarioId = Number(req.params.prontuarioId);
+    getProntuarioOrThrow(prontuarioId, req, "ler");
+    const row = getDocumentoContext(prontuarioId);
+    if (!row) {
+      res.status(404).json({ error: "Prontuário não encontrado" });
+      return;
+    }
+    const { relatorio_id } = relatorioIdQuery.parse(req.query);
+    // Com relatorio_id: só ele (tela do relatório). Sem: todos do atendimento (histórico).
+    const ids = relatorio_id ? [relatorio_id] : listarRelatorios(prontuarioId).map((r) => r.id);
+    const pdfs: Buffer[] = [];
+    for (const id of ids) {
+      const r = loadRelatorio(prontuarioId, id).relatorio as
+        | { titulo: string; texto_html: string; cid_codigo: string | null; cid_descricao: string | null }
+        | null;
+      if (!r?.texto_html?.trim()) continue;
+      pdfs.push(await gerarPdfRelatorio(ctxFromRow(row), r));
+    }
+    if (!pdfs.length) {
+      res.status(400).json({ error: "Escreva o relatório antes de imprimir" });
+      return;
+    }
+    const pdf = pdfs.length === 1 ? pdfs[0] : await mesclarPdfs(pdfs);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `inline; filename="relatorio-${prontuarioId}.pdf"`);
+    res.send(pdf);
+  }),
+);
+
+// Modelos de relatório (da clínica toda): "Aplicar modelo" / "Salvar como modelo".
+documentosRouter.get(
+  "/relatorio-modelos",
+  requireModulo("documentos"),
+  asyncHandler(async (req, res) => {
+    getProntuarioOrThrow(Number(req.params.prontuarioId), req, "ler");
+    const modelos = getDb()
+      .prepare(`SELECT id, nome, titulo, texto_html FROM relatorio_modelos ORDER BY nome COLLATE NOCASE`)
+      .all();
+    res.json({ modelos });
+  }),
+);
+
+const relatorioModeloSchema = z.object({
+  nome: z.string().trim().min(2, "Dê um nome ao modelo").max(80),
+  titulo: z.string().max(120).optional().nullable(),
+  texto_html: z.string().max(200_000),
+});
+
+documentosRouter.post(
+  "/relatorio-modelos",
+  requireModulo("documentos"),
+  asyncHandler(async (req, res) => {
+    getProntuarioOrThrow(Number(req.params.prontuarioId), req, "ler");
+    const body = relatorioModeloSchema.parse(req.body);
+    const db = getDb();
+    const titulo = body.titulo?.trim() || "RELATÓRIO MÉDICO";
+    const html = limparHtmlProntuario(body.texto_html);
+    // Mesmo nome: atualiza o modelo (o médico está "salvando por cima").
+    const existe = db
+      .prepare(`SELECT id FROM relatorio_modelos WHERE nome = ? COLLATE NOCASE`)
+      .get(body.nome) as { id: number } | undefined;
+    if (existe) {
+      db.prepare(`UPDATE relatorio_modelos SET titulo = ?, texto_html = ? WHERE id = ?`).run(
+        titulo,
+        html,
+        existe.id,
+      );
+    } else {
+      db.prepare(
+        `INSERT INTO relatorio_modelos (nome, titulo, texto_html, criado_por) VALUES (?, ?, ?, ?)`,
+      ).run(body.nome, titulo, html, req.usuario!.id);
+    }
+    res.json({ ok: true, atualizado: Boolean(existe) });
+  }),
+);
+
+documentosRouter.delete(
+  "/relatorio-modelos/:modeloId",
+  requireModulo("documentos"),
+  asyncHandler(async (req, res) => {
+    getProntuarioOrThrow(Number(req.params.prontuarioId), req, "ler");
+    getDb().prepare(`DELETE FROM relatorio_modelos WHERE id = ?`).run(Number(req.params.modeloId));
+    res.json({ ok: true });
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Atestado / Declaração (uma aba): por dias, por horário ou declaração de comparecimento;
+// do paciente ou do acompanhante. Pode emitir depois (outro dia, consulta finalizada):
+// o texto cita o dia do atendimento e o rodapé sai com a data de emissão (hoje).
+// ---------------------------------------------------------------------------
+
+function listarAtestados(prontuarioId: number) {
+  return getDb()
+    .prepare(
+      `SELECT id, tipo, para, acompanhante_nome, acompanhante_documento, data_referencia, hora_inicio,
+              hora_fim, dias_afastamento, cid_codigo, cid_descricao, texto_livre,
+              coalesce(emitido_em, data_emissao) AS emitido_em, apos_finalizar
+         FROM atestados WHERE prontuario_id = ? ORDER BY id`,
+    )
+    .all(prontuarioId);
+}
+
+function consultaFinalizada(prontuarioId: number): boolean {
+  const f = loadFlagsProntuario(prontuarioId);
+  return f ? isConsultaEncerrada(f) : true;
+}
+
+function hojeIso(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function horaAgora(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/**
+ * Sugestão para a tela: dia = dia do atendimento; início = hora marcada na agenda (ou a hora em que
+ * o atendimento abriu); fim = agora se for hoje (senão, a hora do atendimento). O médico ajusta.
+ */
+function sugestaoAtestado(prontuarioId: number) {
+  const row = getDb()
+    .prepare(
+      `SELECT pr.data_atendimento, a.data AS ag_data, a.hora AS ag_hora
+         FROM prontuarios pr
+         LEFT JOIN agendamentos a ON a.id = pr.agendamento_id
+        WHERE pr.id = ?`,
+    )
+    .get(prontuarioId) as
+    | { data_atendimento: string; ag_data: string | null; ag_hora: string | null }
+    | undefined;
+  const data = (row?.data_atendimento ?? "").slice(0, 10) || hojeIso();
+  const horaAt = (row?.data_atendimento ?? "").slice(11, 16) || horaAgora();
+  const inicio = row?.ag_hora && row.ag_data === data ? row.ag_hora.slice(0, 5) : horaAt;
+  let fim = data === hojeIso() ? horaAgora() : horaAt;
+  if (fim < inicio) fim = inicio;
+  return { data, hora_inicio: inicio, hora_fim: fim };
+}
+
+documentosRouter.get(
+  "/atestados",
+  requireModulo("documentos", "prontuario_ler"),
+  asyncHandler(async (req, res) => {
+    const prontuarioId = Number(req.params.prontuarioId);
+    getProntuarioOrThrow(prontuarioId, req, "ler");
+    res.json({
+      atestados: listarAtestados(prontuarioId),
+      sugestao: sugestaoAtestado(prontuarioId),
+      consulta_encerrada: consultaFinalizada(prontuarioId),
+    });
+  }),
+);
+
+const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+const atestadoNovoSchema = z
+  .object({
+    tipo: z.enum(["dias", "horario", "declaracao"]),
+    para: z.enum(["paciente", "acompanhante"]),
+    acompanhante_nome: z.string().max(150).optional().nullable(),
+    acompanhante_documento: z.string().max(40).optional().nullable(),
+    data_referencia: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida"),
+    hora_inicio: z.string().regex(HORA, "Horário inicial inválido").optional().nullable(),
+    hora_fim: z.string().regex(HORA, "Horário final inválido").optional().nullable(),
+    dias_afastamento: z.number().int().min(1, "Informe os dias").max(365).optional().nullable(),
+    cid_codigo: z.string().max(20).optional().nullable(),
+    cid_descricao: z.string().max(500).optional().nullable(),
+    texto_livre: z.string().max(4000).optional().nullable(),
+  })
+  .refine((d) => d.para === "paciente" || Boolean(d.acompanhante_nome?.trim()), {
+    message: "Informe o nome do acompanhante",
+  })
+  .refine((d) => d.tipo !== "dias" || (d.dias_afastamento ?? 0) > 0, {
+    message: "Informe quantos dias de afastamento",
+  })
+  .refine((d) => d.tipo === "dias" || (Boolean(d.hora_inicio) && Boolean(d.hora_fim)), {
+    message: "Informe o horário (das … às …)",
+  })
+  .refine((d) => d.tipo === "dias" || String(d.hora_fim) >= String(d.hora_inicio), {
+    message: "O horário final não pode ser antes do inicial",
+  });
+
+/** Valores normalizados (sem CID para declaração/acompanhante; sem horário no "por dias"...). */
+function valoresAtestado(b: z.infer<typeof atestadoNovoSchema>) {
+  const acomp = b.para === "acompanhante";
+  const semCid = b.tipo === "declaracao" || acomp;
+  return {
+    tipo: b.tipo,
+    para: b.para,
+    acompanhante_nome: acomp ? b.acompanhante_nome!.trim().toUpperCase() : null,
+    acompanhante_documento: acomp ? b.acompanhante_documento?.trim() || null : null,
+    data_referencia: b.data_referencia,
+    hora_inicio: b.tipo === "dias" ? null : (b.hora_inicio ?? null),
+    hora_fim: b.tipo === "dias" ? null : (b.hora_fim ?? null),
+    dias_afastamento: b.tipo === "dias" ? (b.dias_afastamento ?? null) : null,
+    cid_codigo: semCid ? null : b.cid_codigo?.trim() || null,
+    cid_descricao: semCid ? null : b.cid_descricao?.trim() || null,
+    texto_livre: b.texto_livre?.trim() || null,
+  };
+}
+
+/**
+ * Pode mudar/excluir: com a consulta aberta; ou o que foi emitido DEPOIS de finalizar,
+ * no mesmo dia, por quem emitiu (corrigir na hora um pedido feito depois).
+ */
+function assertAtestadoEditavel(prontuarioId: number, atestadoId: number, usuarioId: number) {
+  const a = getDb()
+    .prepare(
+      `SELECT id, apos_finalizar, emitido_por, date(coalesce(emitido_em, data_emissao)) AS dia
+         FROM atestados WHERE id = ? AND prontuario_id = ?`,
+    )
+    .get(atestadoId, prontuarioId) as
+    | { id: number; apos_finalizar: number; emitido_por: number | null; dia: string }
+    | undefined;
+  if (!a) {
+    throw Object.assign(new Error("Atestado não encontrado neste atendimento"), { status: 404 });
+  }
+  const corrigindoNaHora = a.apos_finalizar === 1 && a.emitido_por === usuarioId && a.dia === hojeIso();
+  if (!corrigindoNaHora) assertConsultaEditavel(prontuarioId);
+}
+
+documentosRouter.put(
+  "/atestados/:atestadoId",
+  requireModulo("documentos"),
+  asyncHandler(async (req, res) => {
+    const prontuarioId = Number(req.params.prontuarioId);
+    getProntuarioOrThrow(prontuarioId, req);
+    const id = Number(req.params.atestadoId);
+    assertAtestadoEditavel(prontuarioId, id, req.usuario!.id);
+    const v = valoresAtestado(atestadoNovoSchema.parse(req.body));
+    getDb()
+      .prepare(
+        `UPDATE atestados SET tipo = ?, para = ?, acompanhante_nome = ?, acompanhante_documento = ?,
+                data_referencia = ?, hora_inicio = ?, hora_fim = ?, dias_afastamento = ?,
+                cid_codigo = ?, cid_descricao = ?, texto_livre = ?
+          WHERE id = ?`,
+      )
+      .run(
+        v.tipo,
+        v.para,
+        v.acompanhante_nome,
+        v.acompanhante_documento,
+        v.data_referencia,
+        v.hora_inicio,
+        v.hora_fim,
+        v.dias_afastamento,
+        v.cid_codigo,
+        v.cid_descricao,
+        v.texto_livre,
+        id,
+      );
+    res.json({ id, atestados: listarAtestados(prontuarioId) });
+  }),
+);
+
+documentosRouter.post(
+  "/atestados",
+  requireModulo("documentos"),
+  asyncHandler(async (req, res) => {
+    const prontuarioId = Number(req.params.prontuarioId);
+    // Só o médico do atendimento emite; vale mesmo com a consulta finalizada (pedido depois).
+    const pr = getProntuarioOrThrow(prontuarioId, req);
+    const v = valoresAtestado(atestadoNovoSchema.parse(req.body));
+    const info = getDb()
+      .prepare(
+        `INSERT INTO atestados
+           (prontuario_id, paciente_id, medico_id, tipo, para, acompanhante_nome, acompanhante_documento,
+            data_referencia, hora_inicio, hora_fim, dias_afastamento, cid_codigo, cid_descricao, texto_livre,
+            emitido_em, emitido_por, apos_finalizar)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'), ?, ?)`,
+      )
+      .run(
+        prontuarioId,
+        pr.paciente_id,
+        pr.medico_id,
+        v.tipo,
+        v.para,
+        v.acompanhante_nome,
+        v.acompanhante_documento,
+        v.data_referencia,
+        v.hora_inicio,
+        v.hora_fim,
+        v.dias_afastamento,
+        v.cid_codigo,
+        v.cid_descricao,
+        v.texto_livre,
+        req.usuario!.id,
+        consultaFinalizada(prontuarioId) ? 1 : 0,
+      );
+    res.json({ id: Number(info.lastInsertRowid), atestados: listarAtestados(prontuarioId) });
+  }),
+);
+
+/**
+ * Excluir: só com a consulta aberta. Exceção: o que foi emitido DEPOIS de finalizar pode ser
+ * excluído no mesmo dia por quem emitiu (para corrigir um engano na hora).
+ */
+documentosRouter.delete(
+  "/atestados/:atestadoId",
+  requireModulo("documentos"),
+  asyncHandler(async (req, res) => {
+    const prontuarioId = Number(req.params.prontuarioId);
+    getProntuarioOrThrow(prontuarioId, req);
+    const id = Number(req.params.atestadoId);
+    assertAtestadoEditavel(prontuarioId, id, req.usuario!.id);
+    getDb().prepare(`DELETE FROM atestados WHERE id = ?`).run(id);
+    res.json({ atestados: listarAtestados(prontuarioId) });
+  }),
+);
+
+// Excluir receita / pedido / relatório: só com a consulta aberta (depois de finalizar é prontuário).
+documentosRouter.delete(
+  "/receita/:receitaId",
+  requireModulo("receituario"),
+  asyncHandler(async (req, res) => {
+    const prontuarioId = Number(req.params.prontuarioId);
+    getProntuarioOrThrow(prontuarioId, req);
+    assertConsultaEditavel(prontuarioId);
+    const id = Number(req.params.receitaId);
+    const db = getDb();
+    const existe = db.prepare(`SELECT 1 FROM receitas WHERE id = ? AND prontuario_id = ?`).get(id, prontuarioId);
+    if (!existe) {
+      res.status(404).json({ error: "Receita não encontrada neste atendimento" });
+      return;
+    }
+    db.transaction(() => {
+      db.prepare(`DELETE FROM receita_itens WHERE receita_id = ?`).run(id);
+      db.prepare(`DELETE FROM receitas WHERE id = ?`).run(id);
+    })();
+    res.json(loadReceita(prontuarioId));
+  }),
+);
+
+documentosRouter.delete(
+  "/pedido-exame/:pedidoId",
+  requireModulo("documentos"),
+  asyncHandler(async (req, res) => {
+    const prontuarioId = Number(req.params.prontuarioId);
+    getProntuarioOrThrow(prontuarioId, req);
+    assertConsultaEditavel(prontuarioId);
+    const r = getDb()
+      .prepare(`DELETE FROM pedidos_exame WHERE id = ? AND prontuario_id = ?`)
+      .run(Number(req.params.pedidoId), prontuarioId);
+    if (!r.changes) {
+      res.status(404).json({ error: "Pedido não encontrado neste atendimento" });
+      return;
+    }
+    res.json(loadPedido(prontuarioId));
+  }),
+);
+
+documentosRouter.delete(
+  "/relatorio/:relatorioId",
+  requireModulo("documentos"),
+  asyncHandler(async (req, res) => {
+    const prontuarioId = Number(req.params.prontuarioId);
+    getProntuarioOrThrow(prontuarioId, req);
+    assertConsultaEditavel(prontuarioId);
+    const r = getDb()
+      .prepare(`DELETE FROM relatorios WHERE id = ? AND prontuario_id = ?`)
+      .run(Number(req.params.relatorioId), prontuarioId);
+    if (!r.changes) {
+      res.status(404).json({ error: "Relatório não encontrado neste atendimento" });
+      return;
+    }
+    res.json(loadRelatorio(prontuarioId));
   }),
 );

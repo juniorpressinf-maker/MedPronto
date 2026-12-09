@@ -69,6 +69,8 @@ backupRouter.get(
 
 backupRouter.post(
   "/restaurar",
+  // Restaurar substitui TODOS os dados: permissão própria (só admin por padrão).
+  requireModulo("backup_restaurar"),
   upload.single("arquivo"),
   asyncHandler(async (req, res) => {
     const file = req.file;

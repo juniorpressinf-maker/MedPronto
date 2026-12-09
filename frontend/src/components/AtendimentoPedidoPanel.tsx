@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CidAutocomplete } from "./CidAutocomplete";
 import { DocAcoes } from "./DocAcoes";
 import { NomeAutocomplete } from "./NomeAutocomplete";
-import { Plus } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import {
   ApiError,
   api,
@@ -267,6 +267,25 @@ export function AtendimentoPedidoPanel({
     focarLinha(0);
   };
 
+  /** Excluir o pedido aberto (só com a consulta aberta; o servidor confere). */
+  const excluirPedido = async () => {
+    const id = pedidoIdRef.current;
+    if (id == null) return;
+    const ok = await msg.confirm({
+      title: "Excluir pedido",
+      message: "Excluir este pedido de exames?",
+      confirmLabel: "Excluir",
+    });
+    if (!ok) return;
+    try {
+      await filaSalvar.current;
+      mostrarPedido(await api.pedidoExameExcluir(prontuarioId, id));
+      onMudou?.();
+    } catch (e) {
+      void msg.error(e instanceof ApiError ? e.message : "Erro ao excluir o pedido");
+    }
+  };
+
   const abrirPedido = async (id: number) => {
     if (id === pedidoIdRef.current) return;
     if (!(await guardarAntesDeTrocar())) return;
@@ -316,6 +335,17 @@ export function AtendimentoPedidoPanel({
               onClick={() => void novoPedido()}
             >
               <Plus className="h-4 w-4" /> Novo pedido
+            </button>
+          ) : null}
+          {!somenteLeitura && pedidoId != null ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              title="Excluir este pedido"
+              aria-label="Excluir este pedido"
+              onClick={() => void excluirPedido()}
+            >
+              <Trash2 className="h-4 w-4" />
             </button>
           ) : null}
         </nav>

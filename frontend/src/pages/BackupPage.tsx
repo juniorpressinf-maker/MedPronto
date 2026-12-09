@@ -8,6 +8,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PageHeader } from "../components/PageHeader";
 import { ApiError, api, type BackupAutoInfo } from "../lib/api";
+import { useAuth } from "../lib/authContext";
+import { temModulo } from "../lib/permissoes";
 import { useMessageBox } from "../lib/messageBoxContext";
 import { SaveFileCancelled } from "../lib/saveFile";
 import { waitForApiRestart } from "../lib/waitForApiRestart";
@@ -20,6 +22,9 @@ function formatBytes(n: number) {
 
 export function BackupPage() {
   const msg = useMessageBox();
+  const { permissoes } = useAuth();
+  /** Restaurar substitui todos os dados: permissão separada (só admin por padrão). */
+  const podeRestaurar = temModulo(permissoes, "backup_restaurar");
   const fileRef = useRef<HTMLInputElement>(null);
   const [backups, setBackups] = useState<
     Awaited<ReturnType<typeof api.backupList>>["backups"]
@@ -184,9 +189,9 @@ export function BackupPage() {
         title="Backup"
         subtitle="Cópia de segurança dos seus dados — agenda.db e WhatsApp"
       />
-      <div className="page-stack flex-1 min-h-0 overflow-auto px-4 pb-4 space-y-4">
+      <div className="flex-1 min-h-0 overflow-auto px-4 pb-4 grid gap-4 content-start items-start xl:grid-cols-2">
         {auto && autoForm && (
-          <div className="est-card p-4 max-w-2xl w-full space-y-4">
+          <div className="est-card p-4 w-full min-w-0 space-y-4">
             <h2 className="m-0 text-base font-semibold flex items-center gap-2">
               <CalendarClock className="h-5 w-5" />
               Backup automático diário
@@ -320,7 +325,7 @@ export function BackupPage() {
           </div>
         )}
 
-        <div className="est-card p-4 max-w-2xl w-full space-y-4">
+        <div className="est-card p-4 w-full min-w-0 space-y-4">
           <h2 className="m-0 text-base font-semibold flex items-center gap-2">
             <DatabaseBackup className="h-5 w-5" />
             Fazer backup
@@ -350,7 +355,8 @@ export function BackupPage() {
           </button>
         </div>
 
-        <div className="est-card p-4 max-w-2xl w-full space-y-4">
+        {podeRestaurar ? (
+        <div className="est-card p-4 w-full min-w-0 space-y-4">
           <h2 className="m-0 text-base font-semibold flex items-center gap-2">
             <ArchiveRestore className="h-5 w-5" />
             Restaurar backup
@@ -420,8 +426,9 @@ export function BackupPage() {
             segurança.
           </p>
         </div>
+        ) : null}
 
-        <div className="est-card p-4 max-w-2xl w-full">
+        <div className="est-card p-4 w-full min-w-0">
           <h2 className="m-0 text-base font-semibold">Backups neste computador</h2>
           <p className="m-0 mt-1 text-sm text-[var(--muted)]">
             Arquivos em data/backups/ (gerados ao baixar)

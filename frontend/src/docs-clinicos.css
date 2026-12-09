@@ -352,3 +352,153 @@
   margin-top: 0.85rem;
   max-width: 40rem;
 }
+
+/* Relatório / laudo: paciente no topo, modelos ao lado do título, prontuário embaixo. */
+.relatorio-paciente {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 2.5rem;
+  padding: 0.7rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2, #f6f8fb);
+}
+.relatorio-paciente > div {
+  display: flex;
+  flex-direction: column;
+}
+.relatorio-paciente__rotulo {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.relatorio-paciente__nome {
+  font-size: 1.1rem;
+}
+.relatorio-cabecalho {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+.relatorio-cabecalho__titulo {
+  flex: 1 1 18rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.relatorio-cabecalho__titulo input {
+  text-transform: none;
+}
+.relatorio-cabecalho__modelos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.relatorio-modelos-excluir {
+  position: relative;
+}
+.relatorio-modelos-excluir > summary {
+  list-style: none;
+}
+.relatorio-modelos-excluir > summary::-webkit-details-marker {
+  display: none;
+}
+.relatorio-modelos-excluir ul {
+  position: absolute;
+  right: 0;
+  z-index: 20;
+  margin: 0.25rem 0 0;
+  padding: 0.35rem;
+  list-style: none;
+  min-width: 14rem;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+}
+.relatorio-modelos-excluir li button {
+  width: 100%;
+  text-align: left;
+  padding: 0.4rem 0.6rem;
+  border-radius: 6px;
+  color: #b91c1c;
+}
+.relatorio-modelos-excluir li button:hover {
+  background: #fdecec;
+}
+.relatorio-prontuario {
+  border-top: 2px solid var(--border);
+  padding-top: 0.75rem;
+}
+.relatorio-prontuario__barra {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+/* Declaração de comparecimento */
+.declaracao-form {
+  display: grid;
+  gap: 0.9rem;
+  max-width: 46rem;
+}
+.declaracao-form__para {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.5rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.declaracao-form__para legend {
+  width: 100%;
+  margin-bottom: 0.3rem;
+}
+.declaracao-form__para label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+}
+.declaracao-form__linha {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-end;
+}
+.declaracao-form__campo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.declaracao-form__campo--largo {
+  flex: 1 1 20rem;
+}
+.declaracao-previa {
+  margin: 0;
+  padding: 0.8rem 1rem;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  line-height: 1.6;
+}
+.declaracao-lista {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+.declaracao-lista li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}

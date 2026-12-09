@@ -143,6 +143,9 @@ function HistoricoDetalheCorpo({
     temDoc(item.tem_atestado) && podeDocumentos
       ? { label: "Atestado PDF", fn: () => api.atestadoPdf(item.id) }
       : null,
+    temDoc(item.tem_relatorio) && podeDocumentos
+      ? { label: "Relatório PDF", fn: () => api.relatorioPdf(item.id) }
+      : null,
   ].filter(Boolean) as { label: string; fn: () => Promise<void> }[];
 
   return (

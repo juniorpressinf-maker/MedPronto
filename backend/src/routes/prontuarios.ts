@@ -302,7 +302,8 @@ prontuariosRouter.get(
          SELECT pr.*, u.nome AS medico_nome,
                 EXISTS(SELECT 1 FROM receitas r WHERE r.prontuario_id = pr.id) AS tem_receita,
                 EXISTS(SELECT 1 FROM pedidos_exame pe WHERE pe.prontuario_id = pr.id) AS tem_pedido_exame,
-                EXISTS(SELECT 1 FROM atestados at WHERE at.prontuario_id = pr.id) AS tem_atestado
+                EXISTS(SELECT 1 FROM atestados at WHERE at.prontuario_id = pr.id) AS tem_atestado,
+                EXISTS(SELECT 1 FROM relatorios rl WHERE rl.prontuario_id = pr.id AND trim(rl.texto_html) <> '') AS tem_relatorio
          FROM prontuarios pr
          JOIN usuarios u ON u.id = pr.medico_id
          WHERE pr.paciente_id = ?`;

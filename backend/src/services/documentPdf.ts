@@ -267,34 +267,113 @@ export function gerarPdfReceita(
   }, ctx);
 }
 
-export function gerarPdfAtestado(
-  ctx: PdfDocContext,
-  dados: {
-    dias_afastamento?: number | null;
-    cid_codigo?: string | null;
-    cid_descricao?: string | null;
-    texto_livre?: string | null;
-  },
-): Promise<Buffer> {
+export type DadosAtestado = {
+  /** 'dias' (afastamento) | 'horario' (das .. às ..) | 'declaracao' (comparecimento, sem CID). */
+  tipo?: "dias" | "horario" | "declaracao" | null;
+  para?: "paciente" | "acompanhante" | null;
+  acompanhante_nome?: string | null;
+  acompanhante_documento?: string | null;
+  /** Dia do atendimento / início do afastamento (YYYY-MM-DD). */
+  data_referencia?: string | null;
+  hora_inicio?: string | null;
+  hora_fim?: string | null;
+  dias_afastamento?: number | null;
+  cid_codigo?: string | null;
+  cid_descricao?: string | null;
+  texto_livre?: string | null;
+};
+
+/** Texto principal do atestado/declaração. */
+export function textoAtestado(ctx: PdfDocContext, d: DadosAtestado): string {
+  const tipo = d.tipo ?? "dias";
+  const acomp = d.para === "acompanhante" && Boolean(d.acompanhante_nome?.trim());
+  const paciente = ctx.paciente_nome.toUpperCase();
+  const cpfPac = ctx.paciente_cpf ? `, CPF ${ctx.paciente_cpf}` : "";
+  const docAcomp = d.acompanhante_documento?.trim();
+  const quemAcomp = acomp
+    ? `${String(d.acompanhante_nome).trim().toUpperCase()}${docAcomp ? `, documento ${docAcomp}` : ""}`
+    : "";
+  const dia = d.data_referencia ? formatDataBr(d.data_referencia) : "—";
+  const periodo = `das ${d.hora_inicio ?? "--:--"} às ${d.hora_fim ?? "--:--"}`;
+  const dias = d.dias_afastamento ?? 0;
+
+  if (tipo === "declaracao") {
+    return acomp
+      ? `Declaro, para os devidos fins, que ${quemAcomp}, esteve presente nesta clínica no dia ${dia}, ` +
+          `no período ${periodo}, acompanhando o(a) paciente ${paciente}${cpfPac}, em atendimento médico.`
+      : `Declaro, para os devidos fins, que ${paciente}${cpfPac}, esteve presente nesta clínica no dia ${dia}, ` +
+          `no período ${periodo}, para atendimento médico.`;
+  }
+  if (tipo === "horario") {
+    return acomp
+      ? `Atesto, para os devidos fins, que ${quemAcomp}, esteve nesta clínica no dia ${dia}, no período ` +
+          `${periodo}, acompanhando o(a) paciente ${paciente}${cpfPac} em atendimento médico, devendo ser ` +
+          `dispensado(a) de suas atividades nesse período.`
+      : `Atesto, para os devidos fins, que o(a) paciente ${paciente}${cpfPac} esteve em atendimento médico no dia ` +
+          `${dia}, no período ${periodo}, devendo ser dispensado(a) de suas atividades nesse período.`;
+  }
+  // Por dias (atestados antigos não têm data_referencia: mantém o texto de antes).
+  if (!(dias > 0)) return "";
+  const aPartir = d.data_referencia ? `, a partir de ${dia}` : "";
+  return acomp
+    ? `Atesto, para os devidos fins, que ${quemAcomp}, necessita de ${dias} dia(s) de afastamento de suas ` +
+        `atividades${aPartir}, para acompanhar o(a) paciente ${paciente}${cpfPac} em tratamento médico.`
+    : `Atesto para os devidos fins que o(a) paciente acima identificado(a) necessita de afastamento de suas ` +
+        `atividades por ${dias} dia(s)${aPartir}.`;
+}
+
+/** Atestado (por dias ou por horário) ou declaração de comparecimento; paciente ou acompanhante. */
+export function gerarPdfAtestado(ctx: PdfDocContext, dados: DadosAtestado): Promise<Buffer> {
   return pdfToBuffer((doc) => {
-    drawHeader(doc, ctx, "ATESTADO MÉDICO");
+    const tipo = dados.tipo ?? "dias";
+    drawHeader(doc, ctx, tipo === "declaracao" ? "DECLARAÇÃO DE COMPARECIMENTO" : "ATESTADO MÉDICO");
+    const { left, width } = areaUtil(doc);
     doc.fontSize(11).font("Helvetica");
-    const dias = dados.dias_afastamento;
-    if (dias != null && dias > 0) {
-      doc.text(
-        `Atesto para os devidos fins que o(a) paciente acima identificado(a) necessita de afastamento de suas atividades por ${dias} dia(s).`,
-      );
+    const texto = textoAtestado(ctx, dados);
+    if (texto) {
+      doc.moveDown(0.5);
+      doc.text(texto, left, doc.y, { width, align: "justify", lineGap: 3 });
       doc.moveDown(0.6);
     }
-    if (dados.cid_codigo || dados.cid_descricao) {
-      doc.text(
-        `CID: ${[dados.cid_codigo, dados.cid_descricao].filter(Boolean).join(" — ")}`,
-      );
+    // CID só do próprio paciente e nunca na declaração (sigilo).
+    if (tipo !== "declaracao" && dados.para !== "acompanhante" && (dados.cid_codigo || dados.cid_descricao)) {
+      doc.text(`CID: ${[dados.cid_codigo, dados.cid_descricao].filter(Boolean).join(" — ")}`, left, doc.y, {
+        width,
+      });
       doc.moveDown(0.6);
     }
     if (dados.texto_livre?.trim()) {
-      doc.text(dados.texto_livre.trim());
+      doc.text(dados.texto_livre.trim(), left, doc.y, { width });
       doc.moveDown(0.6);
+    }
+    desenharLocalData(doc, ctx);
+    doc.text("_________________________________________", { align: "center" });
+    doc.text(ctx.medico_nome, { align: "center" });
+    if (ctx.medico_crm) doc.text(`CRM ${ctx.medico_crm}`, { align: "center" });
+  }, ctx);
+}
+
+/** Relatório / laudo: título, texto formatado (editor), CID opcional, local/data e assinatura. */
+export function gerarPdfRelatorio(
+  ctx: PdfDocContext,
+  dados: {
+    titulo: string;
+    texto_html: string;
+    cid_codigo?: string | null;
+    cid_descricao?: string | null;
+  },
+): Promise<Buffer> {
+  return pdfToBuffer((doc) => {
+    const titulo = (dados.titulo || "RELATÓRIO MÉDICO").trim().toUpperCase();
+    drawHeader(doc, ctx, titulo);
+    const { left, width } = areaUtil(doc);
+    doc.fontSize(11).font("Helvetica");
+    desenharTextoFormatado(doc, dados.texto_html, left, width);
+    if (dados.cid_codigo || dados.cid_descricao) {
+      doc.moveDown(0.6);
+      doc.text(`CID: ${[dados.cid_codigo, dados.cid_descricao].filter(Boolean).join(" — ")}`, left, doc.y, {
+        width,
+      });
     }
     desenharLocalData(doc, ctx);
     doc.text("_________________________________________", { align: "center" });

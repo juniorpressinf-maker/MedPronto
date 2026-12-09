@@ -9,6 +9,7 @@ import {
   History,
   Paperclip,
   Pill,
+  ScrollText,
   type LucideIcon,
 } from "lucide-react";
 import { AtendimentoCobrancaPanel } from "../components/AtendimentoCobrancaPanel";
@@ -19,6 +20,7 @@ import { AtendimentoHistoricoPanel } from "../components/AtendimentoHistoricoPan
 import { PacienteAtendimentoHistorico } from "../components/PacienteAtendimentoHistorico";
 import { AtendimentoPedidoPanel } from "../components/AtendimentoPedidoPanel";
 import { AtendimentoReceitaPanel } from "../components/AtendimentoReceitaPanel";
+import { AtendimentoRelatorioPanel } from "../components/AtendimentoRelatorioPanel";
 import { FichaCamposCorpo } from "../components/FichaCamposCorpo";
 import { FichaPdfFundoCorpo } from "../components/FichaPdfFundoCorpo";
 import { PageHeader } from "../components/PageHeader";
@@ -44,7 +46,16 @@ import "../docs-clinicos.css";
 import "../botoes-modernos.css";
 import { idadeAnosMeses } from "../lib/idade";
 
-type Aba = "ficha" | "receita" | "atestado" | "pedido" | "exames" | "atendimentos" | "historico" | "cobranca";
+type Aba =
+  | "ficha"
+  | "receita"
+  | "atestado"
+  | "pedido"
+  | "relatorio"
+  | "exames"
+  | "atendimentos"
+  | "historico"
+  | "cobranca";
 
 /** Ícone de cada opção da barra do atendimento. */
 const ICONE_ABA: Record<Aba, LucideIcon> = {
@@ -55,6 +66,7 @@ const ICONE_ABA: Record<Aba, LucideIcon> = {
   receita: Pill,
   atestado: FileCheck2,
   pedido: FlaskConical,
+  relatorio: ScrollText,
   cobranca: ClipboardList,
 };
 
@@ -186,17 +198,24 @@ export function AtendimentoPage() {
    * Marcações nos botões (igual ao Clinicar): nº de remédios na Receita, nº de exames
    * no Pedido e ✓ no Atestado — mostra o que já foi feito neste atendimento.
    */
-  const [marcas, setMarcas] = useState<{ receita: number; pedido: number; atestado: boolean }>({
+  const [marcas, setMarcas] = useState<{
+    receita: number;
+    pedido: number;
+    atestado: boolean;
+    relatorio: number;
+  }>({
     receita: 0,
     pedido: 0,
     atestado: false,
+    relatorio: 0,
   });
   const carregarMarcas = useCallback(async () => {
     if (!prontuarioId) return;
-    const [r, p, a] = await Promise.all([
+    const [r, p, a, rl] = await Promise.all([
       podeReceita ? api.receitaGet(prontuarioId).catch(() => null) : Promise.resolve(null),
       podeDocumentos ? api.pedidoExameGet(prontuarioId).catch(() => null) : Promise.resolve(null),
-      podeDocumentos ? api.atestadoGet(prontuarioId).catch(() => null) : Promise.resolve(null),
+      podeDocumentos ? api.atestadosGet(prontuarioId).catch(() => null) : Promise.resolve(null),
+      podeDocumentos ? api.relatorioGet(prontuarioId).catch(() => null) : Promise.resolve(null),
     ]);
     setMarcas({
       // Soma todas as receitas do atendimento ("Nova receita" cria outra).
@@ -209,7 +228,8 @@ export function AtendimentoPage() {
         : (p?.pedido?.exames_solicitados
             ?.split(/\r?\n/)
             .filter((l) => l.trim()).length ?? 0),
-      atestado: Boolean(a?.atestado),
+      atestado: Boolean(a?.atestados?.length),
+      relatorio: rl?.relatorios?.length ?? 0,
     });
   }, [prontuarioId, podeReceita, podeDocumentos]);
   useEffect(() => {
@@ -472,8 +492,14 @@ export function AtendimentoPage() {
     { id: "atendimentos", label: "Atendimentos", show: true },
     { id: "historico", label: "Histórico", show: podeProntuario },
     { id: "receita", label: "Receita", show: podeReceita, marca: marcas.receita ? String(marcas.receita) : null },
-    { id: "atestado", label: "Atestado", show: podeDocumentos, marca: marcas.atestado ? "✓" : null },
+    { id: "atestado", label: "Atestado/Declaração", show: podeDocumentos, marca: marcas.atestado ? "✓" : null },
     { id: "pedido", label: "Pedido exame", show: podeDocumentos, marca: marcas.pedido ? String(marcas.pedido) : null },
+    {
+      id: "relatorio",
+      label: "Relatório/laudo",
+      show: podeDocumentos,
+      marca: marcas.relatorio ? String(marcas.relatorio) : null,
+    },
     {
       id: "cobranca",
       label: "Procedimentos",
@@ -818,7 +844,7 @@ export function AtendimentoPage() {
                 key={prontuarioId}
                 prontuarioId={prontuarioId}
                 pacienteNome={pr.paciente_nome ?? ""}
-                somenteLeitura={somenteLeitura}
+                somenteLeitura={!podeEscrever}
                 onConsultaEncerrada={marcarConsultaEncerrada}
                 onMudou={() => void carregarMarcas()}
                 cidInicial={{
@@ -839,6 +865,22 @@ export function AtendimentoPage() {
                 onMudou={() => void carregarMarcas()}
                 onVoltar={() => irParaAba("ficha")}
               />
+          ) : null}
+
+          {abasVisitadas.has("relatorio") && podeDocumentos && aba === "relatorio" ? (
+            <AtendimentoRelatorioPanel
+              key={prontuarioId}
+              prontuarioId={prontuarioId}
+              pacienteId={pr.paciente_id}
+              pacienteNome={pr.paciente_nome ?? ""}
+              pacienteNasc={pr.paciente_nasc ?? null}
+              dataAtendimento={pr.data_atendimento ?? null}
+              somenteLeitura={somenteLeitura}
+              podeVerProntuario={podeProntuario}
+              onConsultaEncerrada={marcarConsultaEncerrada}
+              onMudou={() => void carregarMarcas()}
+              onVoltar={() => irParaAba("ficha")}
+            />
           ) : null}
 
           {abasVisitadas.has("exames") && podeProntuario && aba === "exames" ? (

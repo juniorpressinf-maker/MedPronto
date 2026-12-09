@@ -1579,6 +1579,97 @@ export const api = {
   atestadoImprimir: (prontuarioId: number, antes?: () => Promise<void>) =>
     printPdf(`/prontuarios/${prontuarioId}/atestado/pdf`, antes),
 
+  /** Atestados / declarações do atendimento + horário sugerido. */
+  atestadosGet: (prontuarioId: number) =>
+    request<{
+      atestados: AtestadoEmitido[];
+      sugestao: { data: string; hora_inicio: string; hora_fim: string };
+      consulta_encerrada: boolean;
+    }>(`/prontuarios/${prontuarioId}/atestados`),
+
+  atestadoEmitir: (prontuarioId: number, body: AtestadoNovo) =>
+    request<{ id: number; atestados: AtestadoEmitido[] }>(`/prontuarios/${prontuarioId}/atestados`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  atestadoAtualizar: (prontuarioId: number, atestadoId: number, body: AtestadoNovo) =>
+    request<{ id: number; atestados: AtestadoEmitido[] }>(
+      `/prontuarios/${prontuarioId}/atestados/${atestadoId}`,
+      { method: "PUT", body: JSON.stringify(body) },
+    ),
+
+  atestadoExcluir: (prontuarioId: number, atestadoId: number) =>
+    request<{ atestados: AtestadoEmitido[] }>(`/prontuarios/${prontuarioId}/atestados/${atestadoId}`, {
+      method: "DELETE",
+    }),
+
+  atestadoImprimirUm: (prontuarioId: number, atestadoId: number) =>
+    printPdf(`/prontuarios/${prontuarioId}/atestado/pdf?atestado_id=${atestadoId}`),
+
+  receitaExcluir: (prontuarioId: number, receitaId: number) =>
+    request<ReceitaResposta>(`/prontuarios/${prontuarioId}/receita/${receitaId}`, { method: "DELETE" }),
+
+  pedidoExameExcluir: (prontuarioId: number, pedidoId: number) =>
+    request<PedidoExameResposta>(`/prontuarios/${prontuarioId}/pedido-exame/${pedidoId}`, {
+      method: "DELETE",
+    }),
+
+  relatorioExcluir: (prontuarioId: number, relatorioId: number) =>
+    request<RelatorioResposta>(`/prontuarios/${prontuarioId}/relatorio/${relatorioId}`, {
+      method: "DELETE",
+    }),
+
+  /** Relatório / laudo. Sem relatorioId: o mais recente do atendimento. */
+  relatorioGet: (prontuarioId: number, relatorioId?: number | null) =>
+    request<RelatorioResposta>(
+      `/prontuarios/${prontuarioId}/relatorio${relatorioId ? `?relatorio_id=${relatorioId}` : ""}`,
+    ),
+
+  /** relatorio_id: grava nele; novo: cria outro relatório no mesmo atendimento. */
+  relatorioSave: (
+    prontuarioId: number,
+    body: {
+      titulo: string;
+      texto_html: string;
+      cid_codigo?: string | null;
+      cid_descricao?: string | null;
+      relatorio_id?: number | null;
+      novo?: boolean;
+    },
+  ) =>
+    request<RelatorioResposta>(`/prontuarios/${prontuarioId}/relatorio`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+
+  /** Sem relatorioId: todos os relatórios do atendimento (histórico). */
+  relatorioPdf: (prontuarioId: number, antes?: () => Promise<void>, relatorioId?: number | null) =>
+    openPdf(
+      `/prontuarios/${prontuarioId}/relatorio/pdf${relatorioId ? `?relatorio_id=${relatorioId}` : ""}`,
+      antes,
+    ),
+
+  relatorioImprimir: (prontuarioId: number, relatorioId?: number | null) =>
+    printPdf(`/prontuarios/${prontuarioId}/relatorio/pdf${relatorioId ? `?relatorio_id=${relatorioId}` : ""}`),
+
+  relatorioModelos: (prontuarioId: number) =>
+    request<{ modelos: RelatorioModelo[] }>(`/prontuarios/${prontuarioId}/relatorio-modelos`),
+
+  relatorioModeloSalvar: (
+    prontuarioId: number,
+    body: { nome: string; titulo: string; texto_html: string },
+  ) =>
+    request<{ ok: true; atualizado: boolean }>(`/prontuarios/${prontuarioId}/relatorio-modelos`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  relatorioModeloExcluir: (prontuarioId: number, modeloId: number) =>
+    request<{ ok: true }>(`/prontuarios/${prontuarioId}/relatorio-modelos/${modeloId}`, {
+      method: "DELETE",
+    }),
+
   /** Sem pedidoId: o mais recente do atendimento. */
   pedidoExameGet: (prontuarioId: number, pedidoId?: number | null) =>
     request<PedidoExameResposta>(
@@ -2057,6 +2148,42 @@ export type ItemCatalogo = {
   usos: number;
 };
 
+export type Relatorio = {
+  id: number;
+  titulo: string;
+  texto_html: string;
+  cid_codigo: string | null;
+  cid_descricao: string | null;
+  data_emissao: string;
+};
+
+export type RelatorioResposta = {
+  relatorio: Relatorio | null;
+  relatorios: { id: number; titulo: string; data_emissao: string }[];
+};
+
+export type RelatorioModelo = { id: number; nome: string; titulo: string; texto_html: string };
+
+export type AtestadoNovo = {
+  tipo: "dias" | "horario" | "declaracao";
+  para: "paciente" | "acompanhante";
+  acompanhante_nome?: string | null;
+  acompanhante_documento?: string | null;
+  data_referencia: string;
+  hora_inicio?: string | null;
+  hora_fim?: string | null;
+  dias_afastamento?: number | null;
+  cid_codigo?: string | null;
+  cid_descricao?: string | null;
+  texto_livre?: string | null;
+};
+
+export type AtestadoEmitido = AtestadoNovo & {
+  id: number;
+  emitido_em: string;
+  apos_finalizar: number;
+};
+
 export type Atestado = {
   id?: number;
   dias_afastamento?: number | null;
@@ -2152,6 +2279,7 @@ export type ProntuarioHistoricoItem = Prontuario & {
   tem_receita?: number | boolean;
   tem_pedido_exame?: number | boolean;
   tem_atestado?: number | boolean;
+  tem_relatorio?: number | boolean;
 };
 
 import type { AdmissionalDados } from "./admissionalAso";

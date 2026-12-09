@@ -17,6 +17,7 @@ export const PERMISSOES_PADRAO: Record<Perfil, string[]> = {
     "contas_pagar",
     "caixa",
     "chat_interno",
+    "backup",
   ],
   medico: [
     "fila_medico",
@@ -32,6 +33,7 @@ export const PERMISSOES_PADRAO: Record<Perfil, string[]> = {
     "chat_interno",
   ],
   admin: [
+    "dashboard",
     "agenda",
     "agenda_config",
     "pacientes",
@@ -47,6 +49,7 @@ export const PERMISSOES_PADRAO: Record<Perfil, string[]> = {
     "usuarios",
     "clinica",
     "backup",
+    "backup_restaurar",
     "licenca",
     "whatsapp",
     "remoto",
@@ -67,7 +70,8 @@ export function permissoesPadraoDoPerfil(
   perfil: Perfil,
   modulosDisponiveis?: string[],
 ): string[] {
-  const base = PERMISSOES_PADRAO[perfil];
+  // Dashboard vem marcado para todo usuário novo; o admin pode desmarcar (ex.: médico temporário).
+  const base = Array.from(new Set(["dashboard", ...PERMISSOES_PADRAO[perfil]]));
   if (!modulosDisponiveis?.length) return [...base];
   const ok = new Set(modulosDisponiveis);
   return base.filter((m) => ok.has(m));

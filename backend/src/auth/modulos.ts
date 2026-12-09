@@ -3,6 +3,7 @@ import type { Perfil } from "./users.js";
 import { getDb } from "../db/index.js";
 
 export const MODULOS = [
+  "dashboard",
   "agenda",
   "agenda_config",
   "pacientes",
@@ -16,6 +17,7 @@ export const MODULOS = [
   "usuarios",
   "clinica",
   "backup",
+  "backup_restaurar",
   "licenca",
   "whatsapp",
   "remoto",
@@ -35,6 +37,7 @@ export const MODULOS = [
 export type Modulo = (typeof MODULOS)[number];
 
 export const MODULO_LABELS: Record<Modulo, string> = {
+  dashboard: "Dashboard (tela inicial com resumo)",
   agenda: "Agenda",
   agenda_config: "Agenda (configuração: tipos, horários, cores)",
   pacientes: "Pacientes",
@@ -47,7 +50,8 @@ export const MODULO_LABELS: Record<Modulo, string> = {
   documentos: "Documentos clínicos",
   usuarios: "Usuários",
   clinica: "Clínica",
-  backup: "Backup",
+  backup: "Backup (fazer, listar e automático)",
+  backup_restaurar: "Backup — restaurar (substitui TODOS os dados)",
   licenca: "Licença",
   whatsapp: "WhatsApp",
   remoto: "Acesso remoto",
@@ -80,6 +84,7 @@ export const PERMISSOES_PADRAO: Record<Perfil, Modulo[]> = {
     "contas_pagar",
     "caixa",
     "chat_interno",
+    "backup",
   ],
   medico: [
     "fila_medico",
@@ -96,6 +101,12 @@ export const PERMISSOES_PADRAO: Record<Perfil, Modulo[]> = {
   ],
   admin: [...MODULOS],
 };
+
+/**
+ * Dados a todo usuário novo, mas que o admin PODE tirar (não entram no padrão fixo do perfil,
+ * que é somado sempre em getPermissoesUsuario). Ex.: médico temporário sem Dashboard.
+ */
+export const MODULOS_INICIAIS_REMOVIVEIS: Modulo[] = ["dashboard"];
 
 export function isModuloValido(modulo: string): modulo is Modulo {
   return (MODULOS as readonly string[]).includes(modulo);
@@ -134,7 +145,7 @@ export function usuarioTemModulo(
 }
 
 export function aplicarPermissoesPadrao(usuarioId: number, perfil: Perfil): void {
-  const mods = PERMISSOES_PADRAO[perfil] ?? [];
+  const mods = [...(PERMISSOES_PADRAO[perfil] ?? []), ...MODULOS_INICIAIS_REMOVIVEIS];
   const stmt = getDb().prepare(
     `INSERT INTO usuario_permissoes (usuario_id, modulo, permitido)
      VALUES (?, ?, 1)

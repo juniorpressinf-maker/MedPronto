@@ -21,7 +21,7 @@ export type NavItem = {
 
 /** Menu principal: cada item com `path` abre a rotina direto. Cadastros, Financeiro e Configurações usam `children`. */
 export const navigation: NavItem[] = [
-  { label: "Dashboard", path: "/", icon: LayoutDashboard },
+  { label: "Dashboard", path: "/", icon: LayoutDashboard, modulo: "dashboard" },
   {
     label: "Sala de espera",
     path: "/medico/fila",

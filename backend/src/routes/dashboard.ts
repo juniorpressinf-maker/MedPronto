@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requireAuth } from "../auth/middleware.js";
+import { requireAuth, requireModulo } from "../auth/middleware.js";
 import { asyncHandler } from "../middleware/asyncHandler.js";
 import {
   montarDashboard,
@@ -9,6 +9,8 @@ import {
 export const dashboardRouter = Router();
 
 dashboardRouter.use(requireAuth());
+// Médico temporário pode ficar sem o Dashboard (Configurações > Usuários).
+dashboardRouter.use(requireModulo("dashboard"));
 
 dashboardRouter.get(
   "/",

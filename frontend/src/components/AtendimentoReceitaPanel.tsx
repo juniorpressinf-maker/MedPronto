@@ -3,7 +3,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { DocAcoes } from "./DocAcoes";
 import { NomeAutocomplete } from "./NomeAutocomplete";
 
-import { Plus } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import {
   ApiError,
   api,
@@ -311,6 +311,25 @@ export function AtendimentoReceitaPanel({ prontuarioId, pacienteNome, somenteLei
     focarCampoInicial(painelRef.current);
   };
 
+  /** Excluir a receita aberta (só com a consulta aberta; o servidor confere). */
+  const excluirReceita = async () => {
+    const id = receitaIdRef.current;
+    if (id == null) return;
+    const ok = await msg.confirm({
+      title: "Excluir receita",
+      message: "Excluir esta receita e todos os medicamentos dela?",
+      confirmLabel: "Excluir",
+    });
+    if (!ok) return;
+    try {
+      await filaSalvar.current; // espera salvamento automático pendente
+      mostrarReceita(await api.receitaExcluir(prontuarioId, id));
+      onMudou?.();
+    } catch (e) {
+      void msg.error(e instanceof ApiError ? e.message : "Erro ao excluir a receita");
+    }
+  };
+
   const abrirReceita = async (id: number) => {
     if (id === receitaIdRef.current) return;
     if (!(await guardarAntesDeTrocar())) return;
@@ -495,6 +514,17 @@ export function AtendimentoReceitaPanel({ prontuarioId, pacienteNome, somenteLei
               onClick={() => void novaReceita()}
             >
               <Plus className="h-4 w-4" /> Nova receita
+            </button>
+          ) : null}
+          {!somenteLeitura && receitaId != null ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              title="Excluir esta receita"
+              aria-label="Excluir esta receita"
+              onClick={() => void excluirReceita()}
+            >
+              <Trash2 className="h-4 w-4" />
             </button>
           ) : null}
         </nav>

@@ -5,6 +5,8 @@ import type { Perfil } from "../auth/users.js";
 import { getDb } from "../db/index.js";
 import {
   gerarPdfAtestado,
+  type DadosAtestado,
+  gerarPdfRelatorio,
   gerarPdfConsulta,
   gerarPdfPedidoExame,
   gerarPdfReceita,
@@ -22,13 +24,15 @@ export type DocumentoLoteTipo =
   | "consulta"
   | "receita"
   | "atestado"
-  | "pedido_exame";
+  | "pedido_exame"
+  | "relatorio";
 
 const LABEL: Record<DocumentoLoteTipo, string> = {
   consulta: "Consulta",
   receita: "Receita",
   atestado: "Atestado",
   pedido_exame: "Pedido de exame",
+  relatorio: "Relatório / laudo",
 };
 
 function ctxFromRow(row: NonNullable<ReturnType<typeof getDocumentoContext>>) {
@@ -146,21 +150,29 @@ async function pdfReceita(prontuarioId: number): Promise<Buffer | null> {
   return pdfs.length === 1 ? pdfs[0] : mesclarPdfs(pdfs);
 }
 
-async function pdfAtestado(prontuarioId: number): Promise<Buffer | null> {
+/**
+ * Atestados/declarações do atendimento (todos, ou só `atestadoId`), cada um na sua folha.
+ * O rodapé (local, data) sai com a data em que foi emitido — pode ser depois do atendimento.
+ */
+export async function pdfAtestados(prontuarioId: number, atestadoId?: number): Promise<Buffer | null> {
   const row = getDocumentoContext(prontuarioId);
   if (!row) return null;
-  const atestado = getDb()
-    .prepare(`SELECT * FROM atestados WHERE prontuario_id = ? ORDER BY id DESC LIMIT 1`)
-    .get(prontuarioId) as
-    | {
-        dias_afastamento: number | null;
-        cid_codigo: string | null;
-        cid_descricao: string | null;
-        texto_livre: string | null;
-      }
-    | undefined;
-  if (!atestado) return null;
-  return gerarPdfAtestado(ctxFromRow(row), atestado);
+  const lista = getDb()
+    .prepare(
+      `SELECT *, coalesce(emitido_em, data_emissao) AS quando FROM atestados
+        WHERE prontuario_id = ? AND (? IS NULL OR id = ?) ORDER BY id`,
+    )
+    .all(prontuarioId, atestadoId ?? null, atestadoId ?? null) as (DadosAtestado & { quando: string })[];
+  if (!lista.length) return null;
+  const pdfs: Buffer[] = [];
+  for (const a of lista) {
+    pdfs.push(await gerarPdfAtestado({ ...ctxFromRow(row), data_emissao: a.quando }, a));
+  }
+  return pdfs.length === 1 ? pdfs[0] : mesclarPdfs(pdfs);
+}
+
+async function pdfAtestado(prontuarioId: number): Promise<Buffer | null> {
+  return pdfAtestados(prontuarioId);
 }
 
 async function pdfPedidoExame(prontuarioId: number): Promise<Buffer | null> {
@@ -236,6 +248,35 @@ function temReceitaPdf(prontuarioId: number): boolean {
   return loadReceitas(prontuarioId).length > 0;
 }
 
+/** Todos os relatórios do atendimento, cada um na sua folha. */
+async function pdfRelatorio(prontuarioId: number): Promise<Buffer | null> {
+  const row = getDocumentoContext(prontuarioId);
+  if (!row) return null;
+  const lista = getDb()
+    .prepare(
+      `SELECT titulo, texto_html, cid_codigo, cid_descricao FROM relatorios
+        WHERE prontuario_id = ? AND trim(texto_html) <> '' ORDER BY id`,
+    )
+    .all(prontuarioId) as {
+    titulo: string;
+    texto_html: string;
+    cid_codigo: string | null;
+    cid_descricao: string | null;
+  }[];
+  if (!lista.length) return null;
+  const pdfs: Buffer[] = [];
+  for (const r of lista) pdfs.push(await gerarPdfRelatorio(ctxFromRow(row), r));
+  return pdfs.length === 1 ? pdfs[0] : mesclarPdfs(pdfs);
+}
+
+function temRelatorioPdf(prontuarioId: number): boolean {
+  return Boolean(
+    getDb()
+      .prepare(`SELECT 1 FROM relatorios WHERE prontuario_id = ? AND trim(texto_html) <> '' LIMIT 1`)
+      .get(prontuarioId),
+  );
+}
+
 function temAtestadoPdf(prontuarioId: number): boolean {
   return Boolean(
     getDb()
@@ -263,6 +304,7 @@ export async function listarDocumentosLote(
     "receita",
     "atestado",
     "pedido_exame",
+    "relatorio",
   ];
   const out: { tipo: DocumentoLoteTipo; label: string }[] = [];
 
@@ -272,7 +314,7 @@ export async function listarDocumentosLote(
     }
     if (tipo === "receita" && !pode(req, "receituario", "prontuario_ler")) continue;
     if (
-      (tipo === "atestado" || tipo === "pedido_exame") &&
+      (tipo === "atestado" || tipo === "pedido_exame" || tipo === "relatorio") &&
       !pode(req, "documentos", "prontuario_ler")
     ) {
       continue;
@@ -285,7 +327,9 @@ export async function listarDocumentosLote(
           ? temReceitaPdf(prontuarioId)
           : tipo === "atestado"
             ? temAtestadoPdf(prontuarioId)
-            : temPedidoPdf(prontuarioId);
+            : tipo === "relatorio"
+              ? temRelatorioPdf(prontuarioId)
+              : temPedidoPdf(prontuarioId);
 
     if (ok) {
       out.push({ tipo, label: LABEL[tipo] });
@@ -326,6 +370,7 @@ export async function gerarDocumentosLotePdf(
     if (tipo === "receita") buf = await pdfReceita(prontuarioId);
     if (tipo === "atestado") buf = await pdfAtestado(prontuarioId);
     if (tipo === "pedido_exame") buf = await pdfPedidoExame(prontuarioId);
+    if (tipo === "relatorio") buf = await pdfRelatorio(prontuarioId);
     if (buf) {
       buffers.push(buf);
       incluidos.push(tipo);

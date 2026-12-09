@@ -18,7 +18,7 @@ import { FichasClinicasPage } from "./pages/FichasClinicasPage";
 import { CatalogoNomesPage } from "./pages/CatalogoNomesPage";
 import { FilaMedicoPage } from "./pages/FilaMedicoPage";
 import { LaudosPendentesPage } from "./pages/LaudosPendentesPage";
-import { DashboardPage } from "./pages/DashboardPage";
+import { InicioPage } from "./pages/InicioPage";
 import { LicencaPage } from "./pages/LicencaPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MedicosPage } from "./pages/MedicosPage";
@@ -100,7 +100,7 @@ function AppRoutes() {
           </AuthGuard>
         }
       >
-        <Route index element={<DashboardPage />} />
+        <Route index element={<InicioPage />} />
         <Route
           path="medico/fila"
           element={
