@@ -1,6 +1,7 @@
-import { Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams, useLocation, useNavigate } from "react-router-dom";
+import { FileText, HandCoins, Receipt, Trash2, Wallet } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useParams, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import "./cobranca-conta.css";
 import { ContaItemExameVinculo } from "../../components/ContaItemExameVinculo";
 import { ContaItemAdmissionalVinculo } from "../../components/ContaItemAdmissionalVinculo";
 import { VoltarButton } from "../../components/VoltarButton";
@@ -63,6 +64,10 @@ export function CobrancaContaPage() {
   const contaId = Number(id);
   const { returnTo, returnLabel } = parseCobrancaContaNav(location.state, contaId);
   const { me, permissoes } = useAuth();
+  /** Veio do botão "Receber" da lista: abre a janela de receber direto. */
+  const [searchParams] = useSearchParams();
+  const veioParaReceber = searchParams.get("receber") === "1";
+  const receberAutoFeito = useRef(false);
   const msg = useMessageBox();
   const [conta, setConta] = useState<CobrancaContaDetalhe | null>(null);
   const [convenios, setConvenios] = useState<CobrancaConvenio[]>([]);
@@ -115,6 +120,14 @@ export function CobrancaContaPage() {
   }, [carregar]);
 
   const editavel = conta?.status === "em_aberto";
+
+  useEffect(() => {
+    if (!veioParaReceber || receberAutoFeito.current || !conta) return;
+    receberAutoFeito.current = true;
+    if (conta.status === "em_aberto" && conta.itens.some((i) => i.status !== "cancelado")) {
+      setReceberAberto(true);
+    }
+  }, [veioParaReceber, conta]);
   const itensAtivos = conta?.itens.filter((i) => i.status !== "cancelado") ?? [];
   const temItemAdmissional = itensAtivos.some(itemProcedimentoEhAdmissional);
   const temItemExame = itensAtivos.some(itemProcedimentoTemResultadoExame);
@@ -344,6 +357,30 @@ export function CobrancaContaPage() {
     }
   };
 
+  /** Cortesia: fecha a conta sem cobrar (desconto = total), com motivo. */
+  const isentarConta = async () => {
+    if (!conta) return;
+    const motivo = await msg.prompt({
+      title: "Isentar esta conta?",
+      message: "A conta fecha sem cobrança (cortesia). O motivo fica registrado.",
+      inputLabel: "Motivo (obrigatório)",
+      placeholder: "Ex.: retorno sem custo / cortesia do médico",
+      minLength: 3,
+      confirmLabel: "Isentar",
+      cancelLabel: "Voltar",
+    });
+    if (!motivo) return;
+    setBusy(true);
+    try {
+      setConta(await api.cobrancaContaFechar(conta.id, { modo: "isento", motivo }));
+      void msg.success("Conta isenta.");
+    } catch (e) {
+      void msg.error(e instanceof ApiError ? e.message : "Erro ao isentar");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const reabrirConta = async () => {
     if (!conta) return;
     const ok = await msg.confirm({
@@ -429,9 +466,19 @@ export function CobrancaContaPage() {
       conta.agendamento_status === "nao_compareceu");
 
   const descontoExibido = editavel ? descontoCentavos : (conta?.valor_desconto_centavos ?? 0);
+  /** Colunas antes do Subtotal (o rodapé "Total" fica alinhado com ele). */
+  const colsAntesSubtotal = 4 + (temItemExame ? 1 : 0) + (temItemAdmissional ? 1 : 0);
+  /** "2026-12-09 16:36:24" → "09/12/2026 16:36" */
+  const dataHoraBr = (v: string) =>
+    v && v.length >= 16 ? `${formatDataBr(v.slice(0, 10))} ${v.slice(11, 16)}` : v;
+
+  // Etapa atual: ① conferir itens → ② receber/faturar → ③ fechada.
+  // Conta fechada = as três etapas concluídas (tudo verde).
+  const passo = !editavel ? 4 : itensAtivos.length ? 2 : 1;
+  const situacaoClasse = `cb-situacao cb-situacao--${conta.status}`;
 
   return (
-    <div className="cobranca-conta-page w-full max-w-6xl min-w-0 space-y-4 pt-2 pb-8">
+    <div className="cobranca-conta-page cb-conta w-full max-w-6xl min-w-0 space-y-4 pt-2 pb-8">
       {receberAberto && conta ? (
         <ReceberContaDialog
           valorCentavos={valorReceberCentavos}
@@ -451,6 +498,8 @@ export function CobrancaContaPage() {
             setDescontoReais(((conta.valor_desconto_centavos ?? 0) / 100).toFixed(2));
             setMotivoDesconto(conta.motivo_desconto ?? "");
             setReceberAberto(false);
+            // Veio do "Receber" da lista e desistiu: volta para a lista.
+            if (veioParaReceber) navigateBackFromConta(navigate, returnTo, conta.id);
           }}
         />
       ) : null}
@@ -461,36 +510,18 @@ export function CobrancaContaPage() {
         {returnLabel}
       </VoltarButton>
 
-      {(conta.saldo_credor_centavos ?? 0) > 0 ? (
-        <div className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-          Pago a mais: <strong>{formatBRL(conta.saldo_credor_centavos ?? 0)}</strong> acima do
-          valor da conta — devolva ao paciente ou ajuste os itens.
-        </div>
-      ) : null}
-      {(conta.glosa_centavos ?? 0) > 0 ? (
-        <div className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-          Glosa do convênio: <strong>{formatBRL(conta.glosa_centavos ?? 0)}</strong>
-          {conta.glosa_motivo ? ` — ${conta.glosa_motivo}` : ""}
-        </div>
-      ) : null}
-
-      <div className="est-card p-4">
-        <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
-          <div className="min-w-0">
-            <h3 className="m-0 text-lg font-semibold">{conta.paciente_nome}</h3>
-            <p className="text-sm text-[var(--muted)] m-0 mt-1">
-              {formatDataBr(conta.data)}
-              {conta.agendamento_id
-                ? ` · ${labelHoraConta(conta.agendamento_hora)}`
-                : " · Avulso"}
-              {" · "}
-              {labelStatusCobranca(conta.status)}
-            </p>
-          </div>
-          <label className="text-sm min-w-[12rem] max-w-xs flex-1">
-            <span className="font-medium">Convênio</span>
+      {/* Cabeçalho: quem, quando, convênio, situação e o valor que importa agora */}
+      <section className="est-card cb-cabecalho">
+        <div className="min-w-0">
+          <h3 className="cb-cabecalho__nome">{conta.paciente_nome}</h3>
+          <p className="cb-cabecalho__sub">
+            {formatDataBr(conta.data)}
+            {conta.agendamento_id ? ` · ${labelHoraConta(conta.agendamento_hora)}` : " · Avulso"}
+          </p>
+          <label className="cb-cabecalho__convenio">
+            <span>Convênio</span>
             <select
-              className="legacy-input w-full mt-1"
+              className="legacy-input"
               disabled={!editavel || busy}
               value={conta.convenio_id ?? ""}
               onChange={(e) => void mudarConvenio(Number(e.target.value))}
@@ -502,20 +533,36 @@ export function CobrancaContaPage() {
               ))}
             </select>
           </label>
-          {!editavel ? (
-            <div className="text-right">
-              <div className="text-sm text-[var(--muted)]">Total recebido</div>
-              <div className="text-xl font-bold text-green-800">
-                {formatBRL(totalPagoCentavos)}
-              </div>
-            </div>
-          ) : null}
         </div>
-      </div>
+        <span className={situacaoClasse}>{labelStatusCobranca(conta.status)}</span>
+        <div className="cb-cabecalho__total">
+          <span>{editavel ? "Saldo a receber" : "Total recebido"}</span>
+          <strong className={editavel ? "cb-valor--saldo" : "cb-valor--ok"}>
+            {formatBRL(editavel ? valorReceberCentavos : totalPagoCentavos)}
+          </strong>
+        </div>
+      </section>
 
-      <div className="est-card p-0 min-w-0">
-        <div className="px-4 pt-4 flex flex-wrap items-end gap-2 border-b border-[var(--border)] pb-3">
-          <h4 className="m-0 font-semibold flex-1">Itens de cobrança</h4>
+      {/* Etapas */}
+      <ol className="cb-passos" aria-label="Etapas da conta">
+        {["Conferir itens", "Receber ou faturar", "Conta fechada"].map((t, i) => (
+          <li
+            key={t}
+            className={`cb-passo${passo > i + 1 ? " cb-passo--feito" : ""}${passo === i + 1 ? " cb-passo--atual" : ""}`}
+          >
+            <span className="cb-passo__n">{passo > i + 1 ? "✓" : i + 1}</span>
+            {t}
+          </li>
+        ))}
+      </ol>
+
+      {/* ① Itens */}
+      <section className="est-card p-0 min-w-0">
+        <div className="cb-card__topo">
+          <h4 className="cb-card__titulo">
+            <span className="cb-card__n">1</span>
+            <Receipt className="h-4 w-4" aria-hidden /> Itens de cobrança
+          </h4>
           {editavel ? (
             <select
               key={procSelectKey}
@@ -527,17 +574,17 @@ export function CobrancaContaPage() {
                 if (pid) void incluirItem(pid);
               }}
             >
-              <option value="">Adicionar procedimento…</option>
+              <option value="">+ Adicionar procedimento…</option>
               {procedimentos
                 .filter((p) => {
                   if (!conta.agendamento_id) return true;
                   return !itensAtivos.some((i) => i.procedimento_id === p.id);
                 })
                 .map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.nome}
-                </option>
-              ))}
+                  <option key={p.id} value={p.id}>
+                    {p.nome}
+                  </option>
+                ))}
             </select>
           ) : null}
         </div>
@@ -654,7 +701,7 @@ export function CobrancaContaPage() {
                 </tbody>
                 <tfoot>
                   <tr>
-                    <td colSpan={5} className="text-right font-semibold">
+                    <td colSpan={colsAntesSubtotal} className="text-right font-semibold">
                       Total itens
                     </td>
                     <td className="text-right font-bold">
@@ -664,7 +711,7 @@ export function CobrancaContaPage() {
                   </tr>
                   {descontoExibido > 0 ? (
                     <tr>
-                      <td colSpan={5} className="text-right text-[var(--muted)]">
+                      <td colSpan={colsAntesSubtotal} className="text-right text-[var(--muted)]">
                         Desconto
                       </td>
                       <td className="text-right text-red-700">
@@ -674,7 +721,7 @@ export function CobrancaContaPage() {
                     </tr>
                   ) : null}
                   <tr>
-                    <td colSpan={5} className="text-right font-semibold">
+                    <td colSpan={colsAntesSubtotal} className="text-right font-semibold">
                       Total líquido
                     </td>
                     <td className="text-right font-bold text-green-800">
@@ -687,46 +734,59 @@ export function CobrancaContaPage() {
             </div>
           )}
 
-          {editavel ? (
-            <div className="mt-4 pt-4 border-t border-[var(--border)] space-y-3">
-              <p className="text-sm font-medium m-0">Pagamento na recepção</p>
-              {ehOperadora ? (
-                <p className="text-sm text-[var(--muted)] m-0">
-                  Se o paciente paga à vista (ex.: desconto da prefeitura), registre o
-                  desconto e receba aqui. A conta fecha como paga. Se for faturar o
-                  convênio, use o bloco abaixo.
-                </p>
-              ) : null}
-              <div className="flex flex-wrap justify-end gap-x-6 gap-y-2 text-sm mb-1">
-                <span>
-                  <span className="text-[var(--muted)]">Total líquido </span>
-                  <strong className="text-green-800">{formatBRL(totalLiquidoExibido)}</strong>
-                </span>
-                <span>
-                  <span className="text-[var(--muted)]">Valor a receber </span>
-                  <strong className="text-green-800 text-base">
-                    {formatBRL(valorReceberCentavos)}
-                  </strong>
-                </span>
-              </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={busy || itensAtivos.length === 0}
-                onClick={receberConta}
-              >
-                Receber conta
-              </button>
+        </div>
+      </section>
+
+      {/* ② Receber ou faturar (só com a conta em aberto) */}
+      {editavel ? (
+        <section className="est-card cb-acao">
+          <h4 className="cb-card__titulo">
+            <span className="cb-card__n">2</span>
+            <HandCoins className="h-4 w-4" aria-hidden /> Pagamento na recepção
+          </h4>
+          {(conta.saldo_credor_centavos ?? 0) > 0 ? (
+            <div className="cb-aviso">
+              Pago a mais: <strong>{formatBRL(conta.saldo_credor_centavos ?? 0)}</strong> acima do valor da
+              conta — devolva ao paciente ou ajuste os itens.
             </div>
           ) : null}
-
+          <div className="cb-acao__linha">
+            <p className="cb-acao__texto">
+              Desconto, várias formas (Pix, cartão, dinheiro com troco…) e recebimento parcial — tudo na
+              mesma janela.
+              {ehOperadora
+                ? " Se o paciente paga à vista (ex.: desconto da prefeitura), receba aqui; para faturar o convênio, use o bloco abaixo."
+                : ""}
+            </p>
+            <div className="cb-acao__valor">
+              <span>Valor a receber</span>
+              <strong>{formatBRL(valorReceberCentavos)}</strong>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary cb-btn-receber"
+              disabled={busy || itensAtivos.length === 0}
+              onClick={receberConta}
+            >
+              <HandCoins className="h-5 w-5" aria-hidden /> Receber conta
+            </button>
+          </div>
+          {itensAtivos.length === 0 ? (
+            <p className="text-sm text-amber-900 m-0">Inclua os itens (etapa 1) antes de receber.</p>
+          ) : null}
+          {conta.pagamentos.length === 0 && itensAtivos.length > 0 ? (
+            <button type="button" className="cb-link" disabled={busy} onClick={() => void isentarConta()}>
+              Isentar (cortesia, sem cobrança)…
+            </button>
+          ) : null}
           {editavel && ehOperadora ? (
-            <div className="mt-4 pt-4 border-t border-[var(--border)] space-y-3">
-              <p className="text-sm font-medium m-0">
+            <div className="cb-faturar">
+              <h5 className="cb-faturar__titulo">
+                <FileText className="h-4 w-4" aria-hidden />
                 {exigeGuiaOperadora
-                  ? "Ou faturar o convênio"
+                  ? "Ou faturar o convênio (paciente não paga na recepção)"
                   : "Ou encaminhar para faturamento mensal"}
-              </p>
+              </h5>
               {!exigeGuiaOperadora ? (
                 <p className="text-sm text-[var(--muted)] m-0">
                   Use só se o paciente não pagar na recepção. A conta entra no relatório
@@ -819,8 +879,32 @@ export function CobrancaContaPage() {
             </div>
           ) : null}
 
+        </section>
+      ) : null}
+
+      {/* Conta fechada: repasse do convênio, glosa e dados da guia */}
+      {!editavel ? (
+        <section className="est-card cb-acao">
+          <h4 className="cb-card__titulo">
+            <span className="cb-card__n">3</span>
+            <FileText className="h-4 w-4" aria-hidden /> {labelStatusCobranca(conta.status)}
+          </h4>
+          {(conta.glosa_centavos ?? 0) > 0 ? (
+            <div className="cb-aviso">
+              Glosa do convênio: <strong>{formatBRL(conta.glosa_centavos ?? 0)}</strong>
+              {conta.glosa_motivo ? ` — ${conta.glosa_motivo}` : ""}
+            </div>
+          ) : null}
+          {(conta.saldo_credor_centavos ?? 0) > 0 ? (
+            <div className="cb-aviso">
+              Pago a mais: <strong>{formatBRL(conta.saldo_credor_centavos ?? 0)}</strong> acima do valor da conta.
+            </div>
+          ) : null}
+          {conta.status === "isento" && conta.motivo_desconto ? (
+            <p className="text-sm m-0">Isenta: {conta.motivo_desconto}</p>
+          ) : null}
           {!editavel && aguardandoRepasse && ehOperadora && podeBaixaConvenio ? (
-            <div className="mt-4 pt-4 border-t border-[var(--border)] space-y-3">
+            <div className="space-y-3">
               <p className="text-sm font-medium m-0">Recebimento do convênio</p>
               <p className="text-sm text-[var(--muted)] m-0">
                 Registre quando o repasse cair na conta (etapa financeira, após o faturamento).
@@ -897,7 +981,7 @@ export function CobrancaContaPage() {
           ) : null}
 
           {!editavel && ehOperadora && (conta.convenio_guia?.numero_guia || conta.convenio_guia?.observacao) ? (
-            <div className="mt-4 pt-4 border-t border-[var(--border)] space-y-1 text-sm">
+            <div className="space-y-1 text-sm">
               <p className="font-medium m-0">
                 {conta.convenio_guia?.numero_guia ? "Guia convênio" : "Faturamento mensal"}
               </p>
@@ -931,9 +1015,16 @@ export function CobrancaContaPage() {
             </div>
           ) : null}
 
-          {conta.pagamentos.length > 0 ? (
-            <div className="mt-4 pt-4 border-t border-[var(--border)]">
-              <p className="text-sm font-medium m-0 mb-2">Pagamentos</p>
+        </section>
+      ) : null}
+
+      {/* Pagamentos recebidos */}
+      {conta.pagamentos.length > 0 ? (
+        <section className="est-card p-4">
+          <h4 className="cb-card__titulo mb-2">
+            <Wallet className="h-4 w-4" aria-hidden /> Pagamentos recebidos
+          </h4>
+            <div>
               <div className="dup-table-wrap">
                 <table className="data-table">
                   <thead>
@@ -949,7 +1040,7 @@ export function CobrancaContaPage() {
                       <tr key={p.id}>
                         <td>{labelFormaPagamento(p.forma)}</td>
                         <td className="text-right font-medium">{formatBRL(p.valor_centavos)}</td>
-                        <td className="text-sm text-[var(--muted)]">{p.registrado_em}</td>
+                        <td className="text-sm text-[var(--muted)]">{dataHoraBr(p.registrado_em)}</td>
                         {editavel && ehAdmin ? (
                           <td className="text-right">
                             {podeEstornar(p) ? (
@@ -976,9 +1067,8 @@ export function CobrancaContaPage() {
                 </p>
               ) : null}
             </div>
-          ) : null}
-        </div>
-      </div>
+        </section>
+      ) : null}
 
       {conta.estornos && conta.estornos.length > 0 ? (
         <div className="est-card p-4">
@@ -1000,8 +1090,8 @@ export function CobrancaContaPage() {
                   <tr key={e.id} className="text-[var(--muted)]">
                     <td>{labelFormaPagamento(e.forma)}</td>
                     <td className="text-right line-through">{formatBRL(e.valor_centavos)}</td>
-                    <td className="text-sm">{e.registrado_em}</td>
-                    <td className="text-sm">{e.estornado_em}</td>
+                    <td className="text-sm">{dataHoraBr(e.registrado_em)}</td>
+                    <td className="text-sm">{dataHoraBr(e.estornado_em)}</td>
                     <td className="text-sm">{e.estornado_por_nome ?? "—"}</td>
                     <td className="text-sm">{e.motivo}</td>
                   </tr>

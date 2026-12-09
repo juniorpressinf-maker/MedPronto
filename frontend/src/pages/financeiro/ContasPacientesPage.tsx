@@ -1,13 +1,16 @@
-import { RefreshCw, Search } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, ExternalLink, HandCoins, RefreshCw, Search, X } from "lucide-react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { DataIsoInput } from "../../components/DataIsoInput";
 import { PageHeader } from "../../components/PageHeader";
-import { VoltarButton } from "../../components/VoltarButton";
 import "../../financeiro.css";
+import "./contas-pacientes.css";
 import {
   ApiError,
+  api,
   financeiroPacientes,
+  type CobrancaContaDetalhe,
+  type CobrancaFormaPagamento,
   type ExtratoPacienteFin,
   type FiltroFinanceiro,
   type LinhaContaFin,
@@ -17,10 +20,15 @@ import {
 } from "../../lib/api";
 import { cobrancaReturnPath, linkCobrancaConta } from "../../lib/cobrancaContaNav";
 import { formatBRL, formatDataBr, labelFormaPagamento, labelStatusCobranca } from "../../lib/cobrancaFormat";
+import { useMessageBox } from "../../lib/messageBoxContext";
 import { SortableTh, useTableSort } from "../../lib/useTableSort";
+import { ReceberContaDialog, paraCentavos, type PagamentoReceber } from "../cobranca/ReceberContaDialog";
 import { useTableRowNavScroll } from "../../lib/useTableRowNavScroll";
 
-const HINT = "1 clique: ↑↓ navegar registros — ←→ rolar colunas — 2 cliques: extrato";
+const HINT = "Clique no paciente para ver o extrato ao lado";
+
+// Ordem do caixa (igual à tela da conta): Dinheiro | PIX / Débito | Crédito / Transferência.
+const FORMAS_PAGAMENTO: CobrancaFormaPagamento[] = ["dinheiro", "pix", "debito", "credito", "transferencia"];
 
 function cmpTexto(a: string | null | undefined, b: string | null | undefined) {
   return (a ?? "").localeCompare(b ?? "", "pt-BR");
@@ -38,34 +46,193 @@ function SituacaoFin({ c }: { c: LinhaContaFin }) {
   return <span className="dup-situacao dup-situacao--a_vencer">{labelStatusCobranca(c.status)}</span>;
 }
 
-function BotaoReceber({ c, voltar }: { c: LinhaContaFin; voltar: string }) {
+/** Abre a tela completa da conta (incluir itens, faturar convênio, isentar…). Volta para cá. */
+function useAbrirContaCompleta(voltar: string) {
   const navigate = useNavigate();
-  const receber = c.saldo_centavos > 0;
+  return (c: LinhaContaFin) => {
+    const sep = voltar.includes("?") ? "&" : "?";
+    navigate(linkCobrancaConta(c.id, `${voltar}${sep}conta=${c.id}`, "Voltar às contas de pacientes"));
+  };
+}
+
+/** Conta aberta no extrato: itens, pagamentos e "Receber" ali mesmo (sem trocar de tela). */
+function DetalheContaInline({
+  contaId,
+  onAbrirCompleta,
+  onMudou,
+}: {
+  contaId: number;
+  onAbrirCompleta: () => void;
+  onMudou: () => void;
+}) {
+  const msg = useMessageBox();
+  const [conta, setConta] = useState<CobrancaContaDetalhe | null>(null);
+  const [receber, setReceber] = useState(false);
+  const [descontoReais, setDescontoReais] = useState("0");
+  const [motivoDesconto, setMotivoDesconto] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const carregar = useCallback(async () => {
+    try {
+      const c = await api.cobrancaContaGet(contaId);
+      setConta(c);
+      setDescontoReais(((c.valor_desconto_centavos ?? 0) / 100).toFixed(2));
+      setMotivoDesconto(c.motivo_desconto ?? "");
+    } catch (e) {
+      void msg.error(e instanceof ApiError ? e.message : "Erro ao abrir a conta");
+    }
+  }, [contaId, msg]);
+
+  useEffect(() => {
+    void carregar();
+  }, [carregar]);
+
+  if (!conta) return <p className="cp-detalhe__vazio">Carregando conta…</p>;
+
+  const itens = conta.itens.filter((i) => i.status !== "cancelado");
+  const aberta = conta.status === "em_aberto";
+  const desconto = aberta ? Math.max(0, paraCentavos(descontoReais)) : (conta.valor_desconto_centavos ?? 0);
+  const valorReceber = Math.max(0, conta.total_itens_centavos - desconto - conta.total_pago_centavos);
+
+  const concluir = async (pagamentos: PagamentoReceber[]) => {
+    setBusy(true);
+    try {
+      await api.cobrancaContaReceber(conta.id, {
+        valor_desconto_centavos: desconto,
+        motivo_desconto: desconto > 0 ? motivoDesconto : null,
+        pagamentos: pagamentos.length ? pagamentos : undefined,
+      });
+      setReceber(false);
+      void msg.success("Recebimento registrado.");
+      await carregar();
+      onMudou();
+    } catch (e) {
+      void msg.error(e instanceof ApiError ? e.message : "Erro ao receber");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <button
-      type="button"
-      className="btn btn-primary btn-sm"
-      onClick={(e) => {
-        e.stopPropagation();
-        navigate(linkCobrancaConta(c.id, voltar, "Voltar às contas de pacientes"));
-      }}
-    >
-      {receber ? "Receber" : "Ver"}
-    </button>
+    <div className="cp-detalhe">
+      {receber ? (
+        <ReceberContaDialog
+          valorCentavos={valorReceber}
+          totalItensCentavos={conta.total_itens_centavos}
+          descontoReais={descontoReais}
+          onDescontoReais={setDescontoReais}
+          motivoDesconto={motivoDesconto}
+          onMotivoDesconto={setMotivoDesconto}
+          formas={FORMAS_PAGAMENTO}
+          atendimentoEmAndamento={["agendado", "presente", "em_atendimento"].includes(conta.agendamento_status ?? "")}
+          busy={busy}
+          onConfirmar={(p) => void concluir(p)}
+          onFechar={() => {
+            setDescontoReais(((conta.valor_desconto_centavos ?? 0) / 100).toFixed(2));
+            setMotivoDesconto(conta.motivo_desconto ?? "");
+            setReceber(false);
+          }}
+        />
+      ) : null}
+
+      <div className="cp-detalhe__col">
+        <h5>Itens</h5>
+        {itens.length === 0 ? (
+          <p className="cp-detalhe__vazio">Nenhum item.</p>
+        ) : (
+          <ul>
+            {itens.map((i) => (
+              <li key={i.id}>
+                <span>
+                  {i.quantidade > 1 ? `${i.quantidade}× ` : ""}
+                  {i.procedimento_nome ?? "—"}
+                </span>
+                <strong>{formatBRL(i.valor_centavos * i.quantidade)}</strong>
+              </li>
+            ))}
+          </ul>
+        )}
+        {(conta.valor_desconto_centavos ?? 0) > 0 ? (
+          <p className="cp-detalhe__obs">
+            Desconto {formatBRL(conta.valor_desconto_centavos)}
+            {conta.motivo_desconto ? ` — ${conta.motivo_desconto}` : ""}
+          </p>
+        ) : null}
+      </div>
+
+      <div className="cp-detalhe__col">
+        <h5>Pagamentos</h5>
+        {conta.pagamentos.length === 0 ? (
+          <p className="cp-detalhe__vazio">Nenhum pagamento.</p>
+        ) : (
+          <ul>
+            {conta.pagamentos.map((p) => (
+              <li key={p.id}>
+                <span>
+                  {formatDataBr(p.registrado_em.slice(0, 10))} · {labelFormaPagamento(p.forma)}
+                </span>
+                <strong>{formatBRL(p.valor_centavos)}</strong>
+              </li>
+            ))}
+          </ul>
+        )}
+        {conta.convenio_guia?.numero_guia ? (
+          <p className="cp-detalhe__obs">Guia {conta.convenio_guia.numero_guia}</p>
+        ) : null}
+      </div>
+
+      <div className="cp-detalhe__acoes">
+        {aberta ? (
+          <>
+            <span className="cp-detalhe__saldo">
+              A receber <strong>{formatBRL(valorReceber)}</strong>
+            </span>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={busy || itens.length === 0}
+              onClick={() => setReceber(true)}
+            >
+              <HandCoins className="h-4 w-4" /> Receber
+            </button>
+          </>
+        ) : (
+          <span className="cp-detalhe__saldo">{labelStatusCobranca(conta.status)}</span>
+        )}
+        <button
+          type="button"
+          // Conta paga: verde, igual aos outros botões de conta paga do sistema.
+          className={conta.status === "pago" ? "btn btn-cobranca-paga btn-sm" : "btn btn-secondary btn-sm"}
+          title="Tela completa da conta: incluir itens, faturar convênio, isentar, reabrir, estornar…"
+          onClick={onAbrirCompleta}
+        >
+          <ExternalLink className="h-4 w-4" /> Ver conta
+        </button>
+      </div>
+    </div>
   );
 }
 
 function ExtratoPaciente({
   pacienteId,
   voltar,
+  contaInicial,
   onFechar,
+  onMudou,
 }: {
   pacienteId: number;
   voltar: string;
+  /** Conta para já abrir (voltando da tela completa da conta). */
+  contaInicial: number | null;
   onFechar: () => void;
+  /** Recebeu algo: a lista da esquerda atualiza os saldos. */
+  onMudou: () => void;
 }) {
   const [ext, setExt] = useState<ExtratoPacienteFin | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [aberta, setAberta] = useState<number | null>(contaInicial);
+  const [verHistorico, setVerHistorico] = useState(false);
+  const abrirCompleta = useAbrirContaCompleta(voltar);
 
   const carregar = useCallback(async () => {
     setErro(null);
@@ -83,11 +250,8 @@ function ExtratoPaciente({
   const cmpContas = useMemo(
     () => ({
       data: (a: LinhaContaFin, b: LinhaContaFin) => cmpTexto(a.data, b.data),
-      convenio: (a: LinhaContaFin, b: LinhaContaFin) => cmpTexto(a.convenio_nome, b.convenio_nome),
       descricao: (a: LinhaContaFin, b: LinhaContaFin) => cmpTexto(a.descricao, b.descricao),
-      medico: (a: LinhaContaFin, b: LinhaContaFin) => cmpTexto(a.medico_nome, b.medico_nome),
       total: (a: LinhaContaFin, b: LinhaContaFin) => cmpNum(a.liquido_centavos, b.liquido_centavos),
-      pago: (a: LinhaContaFin, b: LinhaContaFin) => cmpNum(a.pago_centavos, b.pago_centavos),
       saldo: (a: LinhaContaFin, b: LinhaContaFin) => cmpNum(a.saldo_centavos, b.saldo_centavos),
     }),
     [],
@@ -99,101 +263,144 @@ function ExtratoPaciente({
   const t = ext.totais;
 
   return (
-    <div className="flex flex-col min-h-0 overflow-hidden flex-1 space-y-4">
-      <div className="dup-painel-scroll scroll-interno scroll-interno--flex flex-1 min-h-0">
-        <div className="dup-painel-interno">
-          <div className="dup-acoes-bar">
-            <VoltarButton onClick={onFechar}>Voltar</VoltarButton>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => void carregar()}>
-              <RefreshCw className="h-3.5 w-3.5" />
-              Atualizar
-            </button>
-            <span className="dup-acoes-bar__hint text-sm text-slate-600">
-              {ext.paciente.telefone ? `${ext.paciente.telefone} · ` : ""}
-              Total {formatBRL(t.total_centavos)} · Pago {formatBRL(t.pago_total_centavos)} · Saldo{" "}
-              {formatBRL(t.a_receber_centavos)}
-              {t.vencido_centavos ? ` · Vencido ${formatBRL(t.vencido_centavos)}` : ""}
-            </span>
-          </div>
-          <div className="dup-table-wrap dup-table-wrap--scroll-y panel panel-table">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <SortableTh col="data" label="Data" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
-                  <SortableTh col="convenio" label="Convênio" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
-                  <SortableTh col="descricao" label="Descrição" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
-                  <SortableTh col="medico" label="Médico" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
-                  <SortableTh col="total" label="Total" numeric className="dup-table__col-num" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
-                  <SortableTh col="pago" label="Pago" numeric className="dup-table__col-num" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
-                  <SortableTh col="saldo" label="Saldo" numeric className="dup-table__col-num" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
-                  <th>Situação</th>
-                  <th className="data-table__actions">Ações</th>
-                </tr>
-              </thead>
-              <tbody>
-                {contasSort.sortedRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} className="data-table__empty">Nenhuma conta.</td>
-                  </tr>
-                ) : (
-                  contasSort.sortedRows.map((c) => (
-                    <tr key={c.id}>
-                      <td>
+    <div className="cp-extrato">
+      <div className="cp-extrato__topo">
+        <div className="min-w-0">
+          <h4 className="cp-extrato__nome">{ext.paciente.nome ?? "Paciente"}</h4>
+          <p className="cp-extrato__sub">{ext.paciente.telefone ?? "Sem telefone"}</p>
+        </div>
+        <button type="button" className="btn btn-secondary btn-sm" title="Atualizar" onClick={() => void carregar()}>
+          <RefreshCw className="h-3.5 w-3.5" />
+        </button>
+        <button type="button" className="btn btn-secondary btn-sm" title="Fechar o extrato (Esc)" onClick={onFechar}>
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="cp-extrato__totais">
+        <span>
+          Total <strong>{formatBRL(t.total_centavos)}</strong>
+        </span>
+        <span>
+          Pago <strong className="cp-ok">{formatBRL(t.pago_total_centavos)}</strong>
+        </span>
+        <span>
+          Saldo <strong className="cp-saldo">{formatBRL(t.a_receber_centavos)}</strong>
+        </span>
+        {t.vencido_centavos ? (
+          <span>
+            Vencido <strong className="cp-vencido">{formatBRL(t.vencido_centavos)}</strong>
+          </span>
+        ) : null}
+      </div>
+
+      <div className="cp-extrato__lista scroll-interno">
+        <table className="data-table cp-extrato__tabela">
+          <thead>
+            <tr>
+              <th className="w-6" aria-label="Abrir" />
+              <SortableTh col="data" label="Data" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
+              <SortableTh col="descricao" label="Descrição" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
+              <SortableTh col="total" label="Total" numeric className="dup-table__col-num" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
+              <SortableTh col="saldo" label="Saldo" numeric className="dup-table__col-num" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
+              <th>Situação</th>
+            </tr>
+          </thead>
+          <tbody>
+            {contasSort.sortedRows.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="data-table__empty">Nenhuma conta.</td>
+              </tr>
+            ) : (
+              contasSort.sortedRows.map((c) => {
+                const ativa = aberta === c.id;
+                return (
+                  <Fragment key={c.id}>
+                    <tr
+                      className={`row-clickable${ativa ? " cp-linha--aberta" : ""}`}
+                      title={ativa ? "Clique para fechar" : "Clique para ver itens e pagamentos"}
+                      onClick={() => setAberta(ativa ? null : c.id)}
+                    >
+                      <td className="text-[var(--muted)]">
+                        {ativa ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                      </td>
+                      <td className="whitespace-nowrap">
                         {formatDataBr(c.data)}
                         {c.hora ? ` ${c.hora}` : ""}
                       </td>
-                      <td>{c.convenio_nome}</td>
-                      <td>{c.descricao}</td>
-                      <td>{c.medico_nome ?? "—"}</td>
-                      <td className="dup-table__col-num">{formatBRL(c.liquido_centavos)}</td>
-                      <td className="dup-table__col-num">{c.pago_centavos ? formatBRL(c.pago_centavos) : "—"}</td>
-                      <td className="dup-table__col-num">{c.saldo_centavos ? formatBRL(c.saldo_centavos) : "—"}</td>
-                      <td><SituacaoFin c={c} /></td>
-                      <td className="data-table__actions">
-                        <BotaoReceber c={c} voltar={voltar} />
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-            <p className="fin-selecao">Pagamentos e histórico</p>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Data</th>
-                  <th>Tipo</th>
-                  <th>Descrição</th>
-                  <th>Forma</th>
-                  <th className="dup-table__col-num">Valor</th>
-                </tr>
-              </thead>
-              <tbody>
-                {ext.movimentos.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="data-table__empty">Sem movimentos.</td>
-                  </tr>
-                ) : (
-                  ext.movimentos.map((m, i) => (
-                    <tr key={`${m.tipo}-${m.conta_id}-${i}`}>
                       <td>
-                        {formatDataBr(m.data.slice(0, 10))}
-                        {m.data.length > 10 ? ` ${m.data.slice(11, 16)}` : ""}
+                        {c.descricao}
+                        <small className="cp-extrato__med">
+                          {c.medico_nome ?? "—"} · {c.convenio_nome}
+                        </small>
                       </td>
-                      <td>{m.tipo === "pagamento" ? "Pagamento" : m.tipo === "estorno" ? "Estorno" : "Conta"}</td>
-                      <td>{m.descricao}</td>
-                      <td>{m.forma ? labelFormaPagamento(m.forma) : "—"}</td>
-                      <td className="dup-table__col-num">
-                        {m.tipo === "pagamento" ? "+ " : m.tipo === "estorno" ? "− " : ""}
-                        {formatBRL(m.valor_centavos)}
+                      <td className="dup-table__col-num">{formatBRL(c.liquido_centavos)}</td>
+                      <td className="dup-table__col-num">{c.saldo_centavos ? formatBRL(c.saldo_centavos) : "—"}</td>
+                      <td>
+                        <SituacaoFin c={c} />
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+                    {ativa ? (
+                      <tr className="cp-linha-detalhe">
+                        <td colSpan={6}>
+                          <DetalheContaInline
+                            contaId={c.id}
+                            onAbrirCompleta={() => abrirCompleta(c)}
+                            onMudou={() => {
+                              void carregar();
+                              onMudou();
+                            }}
+                          />
+                        </td>
+                      </tr>
+                    ) : null}
+                  </Fragment>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+
+        <button type="button" className="cp-historico__btn" onClick={() => setVerHistorico((v) => !v)}>
+          {verHistorico ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+          Pagamentos e histórico ({ext.movimentos.length})
+        </button>
+        {verHistorico ? (
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Data</th>
+                <th>Tipo</th>
+                <th>Descrição</th>
+                <th>Forma</th>
+                <th className="dup-table__col-num">Valor</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ext.movimentos.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="data-table__empty">Sem movimentos.</td>
+                </tr>
+              ) : (
+                ext.movimentos.map((m, i) => (
+                  <tr key={`${m.tipo}-${m.conta_id}-${i}`}>
+                    <td>
+                      {formatDataBr(m.data.slice(0, 10))}
+                      {m.data.length > 10 ? ` ${m.data.slice(11, 16)}` : ""}
+                    </td>
+                    <td>{m.tipo === "pagamento" ? "Pagamento" : m.tipo === "estorno" ? "Estorno" : "Conta"}</td>
+                    <td>{m.descricao}</td>
+                    <td>{m.forma ? labelFormaPagamento(m.forma) : "—"}</td>
+                    <td className="dup-table__col-num">
+                      {m.tipo === "pagamento" ? "+ " : m.tipo === "estorno" ? "− " : ""}
+                      {formatBRL(m.valor_centavos)}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        ) : null}
       </div>
     </div>
   );
@@ -208,6 +415,8 @@ export function ContasPacientesPage() {
   const ate = params.get("ate") ?? "";
   const busca = params.get("busca") ?? "";
   const pacienteAberto = Number(params.get("paciente")) || null;
+  /** Conta já aberta no extrato (voltando da tela completa da conta). */
+  const contaAberta = Number(params.get("conta")) || null;
 
   const [texto, setTexto] = useState(busca);
   const [pacientes, setPacientes] = useState<LinhaPacienteFin[]>([]);
@@ -228,6 +437,7 @@ export function ContasPacientesPage() {
   const fecharExtrato = () => {
     const sp = new URLSearchParams(params);
     sp.delete("paciente");
+    sp.delete("conta");
     setParams(sp, { replace: true });
   };
 
@@ -245,6 +455,7 @@ export function ContasPacientesPage() {
     if (v) sp.set(k, v);
     else sp.delete(k);
     if (k !== "paciente") sp.delete("paciente");
+    sp.delete("conta");
     setParams(sp, { replace: true });
   };
 
@@ -320,19 +531,28 @@ export function ContasPacientesPage() {
     pacientes.find((p) => p.paciente_id === pacienteAberto)?.paciente_nome ??
     contas.find((c) => c.paciente_id === pacienteAberto)?.paciente_nome;
 
-  const abrirExtrato = (pacienteId: number) => mudar("paciente", String(pacienteId));
+  const abrirExtrato = (pacienteId: number, contaId?: number) => {
+    const sp = new URLSearchParams(params);
+    sp.set("paciente", String(pacienteId));
+    if (contaId) sp.set("conta", String(contaId));
+    else sp.delete("conta");
+    setParams(sp, { replace: true });
+  };
 
   return (
     <div className="page-stack contas-pac flex-1 min-h-0 overflow-hidden">
       <PageHeader
-        title={pacienteAberto ? `Extrato — ${nomeAberto ?? "paciente"}` : "Contas de pacientes"}
-        subtitle={pacienteAberto ? undefined : "Quem deve, quanto e desde quando. Receber abre a conta que já existe."}
+        title="Contas de pacientes"
+        subtitle={
+          pacienteAberto
+            ? `Contas de pacientes › ${nomeAberto ?? "paciente"}`
+            : "Quem deve, quanto e desde quando. Clique no paciente: o extrato abre ao lado."
+        }
       />
       <div className="page-stack flex-1 min-h-0 overflow-hidden px-4 pb-4">
+        {/* Lista sempre à esquerda; extrato do paciente ao lado (nada some da tela). */}
+        <div className="cp-split cp-split--aberto">
         <div className="est-card est-card--page flex flex-col min-h-0 overflow-hidden flex-1 p-4">
-          {pacienteAberto ? (
-            <ExtratoPaciente key={pacienteAberto} pacienteId={pacienteAberto} voltar={voltar} onFechar={fecharExtrato} />
-          ) : (
             <div className="flex flex-col min-h-0 overflow-hidden flex-1 space-y-4">
               {totais ? (
                 <div className="dup-resumo-grid">
@@ -425,24 +645,19 @@ export function ContasPacientesPage() {
                         <thead>
                           <tr>
                             <SortableTh col="nome" label="Nome" sortCol={pacSort.sortCol} sortDir={pacSort.sortDir} onSort={pacSort.toggleSort} />
-                            <SortableTh col="telefone" label="Telefone" sortCol={pacSort.sortCol} sortDir={pacSort.sortDir} onSort={pacSort.toggleSort} />
-                            <SortableTh col="contas" label="Contas" numeric className="dup-table__col-num" sortCol={pacSort.sortCol} sortDir={pacSort.sortDir} onSort={pacSort.toggleSort} />
-                            <SortableTh col="total" label="Total" numeric className="dup-table__col-num" sortCol={pacSort.sortCol} sortDir={pacSort.sortDir} onSort={pacSort.toggleSort} />
-                            <SortableTh col="pago" label="Pago" numeric className="dup-table__col-num" sortCol={pacSort.sortCol} sortDir={pacSort.sortDir} onSort={pacSort.toggleSort} />
                             <SortableTh col="saldo" label="Saldo" numeric className="dup-table__col-num" sortCol={pacSort.sortCol} sortDir={pacSort.sortDir} onSort={pacSort.toggleSort} />
                             <SortableTh col="atraso" label="Atraso" numeric className="dup-table__col-num" sortCol={pacSort.sortCol} sortDir={pacSort.sortDir} onSort={pacSort.toggleSort} />
-                            <th className="data-table__actions">Ações</th>
                           </tr>
                         </thead>
                         <tbody>
                           {carregando && pacSort.sortedRows.length === 0 ? (
                             <tr>
-                              <td colSpan={8} className="data-table__empty">Carregando…</td>
+                              <td colSpan={3} className="data-table__empty">Carregando…</td>
                             </tr>
                           ) : null}
                           {!carregando && pacSort.sortedRows.length === 0 ? (
                             <tr>
-                              <td colSpan={8} className="data-table__empty">Nenhum paciente neste filtro.</td>
+                              <td colSpan={3} className="data-table__empty">Nenhum paciente neste filtro.</td>
                             </tr>
                           ) : null}
                           {pacSort.sortedRows.map((p) => {
@@ -452,23 +667,22 @@ export function ContasPacientesPage() {
                                 key={p.paciente_id}
                                 ref={isNav ? focusRowRef : undefined}
                                 tabIndex={isNav ? 0 : -1}
-                                title="1 clique: ↑↓ navegar — 2 cliques: extrato"
-                                className={`row-clickable${isNav ? " row-nav-focus" : ""}`}
-                                onClick={(ev) => handleRowClick(p.paciente_id, ev, abrirExtrato)}
+                                title="Clique para ver o extrato ao lado"
+                                className={`row-clickable${isNav ? " row-nav-focus" : ""}${pacienteAberto === p.paciente_id ? " cp-linha--selecionada" : ""}`}
+                                onClick={(ev) => {
+                                  handleRowClick(p.paciente_id, ev, () => abrirExtrato(p.paciente_id));
+                                  abrirExtrato(p.paciente_id);
+                                }}
                                 onKeyDown={(ev) =>
                                   handleRowKeyDown(
                                     ev,
                                     p.paciente_id,
                                     pacSort.sortedRows.map((r) => r.paciente_id),
-                                    abrirExtrato,
+                                    (id) => abrirExtrato(id),
                                   )
                                 }
                               >
                                 <td>{p.paciente_nome}</td>
-                                <td>{p.paciente_telefone ?? "—"}</td>
-                                <td className="dup-table__col-num">{p.contas}</td>
-                                <td className="dup-table__col-num">{formatBRL(p.total_centavos)}</td>
-                                <td className="dup-table__col-num">{p.pago_centavos ? formatBRL(p.pago_centavos) : "—"}</td>
                                 <td className="dup-table__col-num">{p.saldo_centavos ? formatBRL(p.saldo_centavos) : "—"}</td>
                                 <td className="dup-table__col-num">
                                   {p.atraso_centavos ? (
@@ -481,18 +695,6 @@ export function ContasPacientesPage() {
                                     "—"
                                   )}
                                 </td>
-                                <td className="data-table__actions">
-                                  <button
-                                    type="button"
-                                    className="btn btn-primary btn-sm"
-                                    onClick={(ev) => {
-                                      ev.stopPropagation();
-                                      abrirExtrato(p.paciente_id);
-                                    }}
-                                  >
-                                    Extrato
-                                  </button>
-                                </td>
                               </tr>
                             );
                           })}
@@ -504,25 +706,20 @@ export function ContasPacientesPage() {
                           <tr>
                             <SortableTh col="data" label="Data" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
                             <SortableTh col="paciente" label="Paciente" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
-                            <SortableTh col="convenio" label="Convênio" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
                             <SortableTh col="descricao" label="Descrição" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
-                            <SortableTh col="medico" label="Médico" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
-                            <SortableTh col="total" label="Total" numeric className="dup-table__col-num" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
-                            <SortableTh col="pago" label="Pago" numeric className="dup-table__col-num" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
                             <SortableTh col="saldo" label="Saldo" numeric className="dup-table__col-num" sortCol={contasSort.sortCol} sortDir={contasSort.sortDir} onSort={contasSort.toggleSort} />
                             <th>Situação</th>
-                            <th className="data-table__actions">Ações</th>
                           </tr>
                         </thead>
                         <tbody>
                           {carregando && contasSort.sortedRows.length === 0 ? (
                             <tr>
-                              <td colSpan={10} className="data-table__empty">Carregando…</td>
+                              <td colSpan={5} className="data-table__empty">Carregando…</td>
                             </tr>
                           ) : null}
                           {!carregando && contasSort.sortedRows.length === 0 ? (
                             <tr>
-                              <td colSpan={10} className="data-table__empty">Nenhuma conta neste filtro.</td>
+                              <td colSpan={5} className="data-table__empty">Nenhuma conta neste filtro.</td>
                             </tr>
                           ) : null}
                           {contasSort.sortedRows.map((c) => {
@@ -532,15 +729,18 @@ export function ContasPacientesPage() {
                                 key={c.id}
                                 ref={isNav ? focusRowRef : undefined}
                                 tabIndex={isNav ? 0 : -1}
-                                title="1 clique: ↑↓ navegar — 2 cliques: extrato"
-                                className={`row-clickable${isNav ? " row-nav-focus" : ""}`}
-                                onClick={(ev) => handleRowClick(c.id, ev, () => abrirExtrato(c.paciente_id))}
+                                title="Clique para abrir esta conta no extrato ao lado"
+                                className={`row-clickable${isNav ? " row-nav-focus" : ""}${contaAberta === c.id ? " cp-linha--selecionada" : ""}`}
+                                onClick={(ev) => {
+                                  handleRowClick(c.id, ev, () => abrirExtrato(c.paciente_id, c.id));
+                                  abrirExtrato(c.paciente_id, c.id);
+                                }}
                                 onKeyDown={(ev) =>
                                   handleRowKeyDown(
                                     ev,
                                     c.id,
                                     contasSort.sortedRows.map((r) => r.id),
-                                    () => abrirExtrato(c.paciente_id),
+                                    () => abrirExtrato(c.paciente_id, c.id),
                                   )
                                 }
                               >
@@ -549,16 +749,10 @@ export function ContasPacientesPage() {
                                   {c.hora ? ` ${c.hora}` : ""}
                                 </td>
                                 <td>{c.paciente_nome}</td>
-                                <td>{c.convenio_nome}</td>
                                 <td>{c.descricao}</td>
-                                <td>{c.medico_nome ?? "—"}</td>
-                                <td className="dup-table__col-num">{formatBRL(c.liquido_centavos)}</td>
-                                <td className="dup-table__col-num">{c.pago_centavos ? formatBRL(c.pago_centavos) : "—"}</td>
                                 <td className="dup-table__col-num">{c.saldo_centavos ? formatBRL(c.saldo_centavos) : "—"}</td>
                                 <td><SituacaoFin c={c} /></td>
-                                <td className="data-table__actions">
-                                  <BotaoReceber c={c} voltar={voltar} />
-                                </td>
+
                               </tr>
                             );
                           })}
@@ -569,7 +763,26 @@ export function ContasPacientesPage() {
                 </div>
               </div>
             </div>
+        </div>
+        <aside className="est-card cp-split__extrato" aria-label="Extrato do paciente">
+          {pacienteAberto ? (
+            <ExtratoPaciente
+              key={pacienteAberto}
+              pacienteId={pacienteAberto}
+              voltar={voltar}
+              contaInicial={contaAberta}
+              onFechar={fecharExtrato}
+              onMudou={() => void carregar()}
+            />
+          ) : (
+            <div className="cp-vazio">
+              <p className="cp-vazio__titulo">Escolha um paciente</p>
+              <p className="cp-vazio__texto">
+                Clique num nome da lista ao lado para ver o extrato, as contas e receber aqui mesmo.
+              </p>
+            </div>
           )}
+        </aside>
         </div>
       </div>
     </div>

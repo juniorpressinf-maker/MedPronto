@@ -1,0 +1,345 @@
+/* Conta do paciente (lista "Receber" e tela da conta em etapas) — 09/12/2026.
+   Molde do CliniCar, com as variáveis do MedPronto. */
+
+/* ---------- Lista ---------- */
+.cb-topo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+}
+.cb-data {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.cb-resumo {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.75rem;
+}
+.cb-resumo__card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.7rem 1rem;
+  border: 1px solid var(--border);
+  border-left: 5px solid #64748b;
+  border-radius: 10px;
+  background: #fff;
+  text-align: left;
+}
+.cb-resumo__card span {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+.cb-resumo__card strong {
+  font-size: 1.3rem;
+  font-variant-numeric: tabular-nums;
+}
+.cb-resumo__card--ok {
+  border-left-color: #16a34a;
+}
+.cb-resumo__card--ok strong {
+  color: #166534;
+}
+.cb-resumo__card--saldo {
+  border-left-color: #d97706;
+}
+.cb-resumo__card--saldo strong {
+  color: #92400e;
+}
+.cb-resumo__card--convenio {
+  border-left-color: #7c3aed;
+}
+.cb-resumo__card--alerta {
+  border-left-color: #dc2626;
+  background: #fef2f2;
+  cursor: pointer;
+}
+.cb-resumo__card--alerta strong {
+  color: #991b1b;
+}
+.cb-formas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+  align-items: baseline;
+  font-size: 0.85rem;
+}
+.cb-formas__titulo {
+  color: var(--muted);
+}
+.cb-outros {
+  font-size: 0.85rem;
+}
+.cb-outros summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.cb-outros ul {
+  margin: 0.3rem 0 0;
+  padding-left: 1.1rem;
+}
+.cb-badge {
+  display: inline-block;
+  margin-left: 0.4rem;
+  min-width: 1.3rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-align: center;
+}
+.cb-badge--alerta {
+  background: #dc2626;
+  color: #fff;
+}
+.cb-linha {
+  cursor: default;
+}
+.cb-linha:hover td {
+  background: #f8fafc;
+}
+.cb-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 0.85rem;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.cb-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Situação da conta (lista e cabeçalho) */
+.cb-situacao {
+  display: inline-block;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: #fef3c7;
+  color: #92400e;
+  white-space: nowrap;
+}
+.cb-situacao--pago {
+  background: #dcfce7;
+  color: #166534;
+}
+.cb-situacao--a_faturar_convenio {
+  background: #ede9fe;
+  color: #5b21b6;
+}
+.cb-situacao--isento,
+.cb-situacao--cancelada {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+/* ---------- Tela da conta ---------- */
+.cb-cabecalho {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+  padding: 1rem 1.25rem;
+  border-left: 5px solid var(--accent);
+}
+.cb-cabecalho > div:first-child {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.cb-cabecalho__nome {
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.cb-cabecalho__sub {
+  margin: 0.15rem 0 0;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+.cb-cabecalho__convenio {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.cb-cabecalho__convenio select {
+  min-width: 12rem;
+}
+.cb-cabecalho__total {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.cb-cabecalho__total span,
+.cb-acao__valor span {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.cb-cabecalho__total strong {
+  font-size: 1.6rem;
+  font-variant-numeric: tabular-nums;
+}
+.cb-valor--saldo {
+  color: #92400e;
+}
+.cb-valor--ok {
+  color: #166534;
+}
+
+/* Etapas ① ② ③ */
+.cb-passos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cb-passo {
+  flex: 1 1 10rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #f1f5f9;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #64748b;
+}
+.cb-passo__n,
+.cb-card__n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  border-radius: 999px;
+  background: #cbd5e1;
+  color: #fff;
+  font-weight: 800;
+  font-size: 0.8rem;
+  flex-shrink: 0;
+}
+.cb-card__n {
+  background: var(--accent);
+}
+.cb-passo--atual {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #1e3a8a;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+}
+.cb-passo--atual .cb-passo__n {
+  background: #2563eb;
+}
+.cb-passo--feito {
+  border-color: #86efac;
+  background: #f0fdf4;
+  color: #166534;
+}
+.cb-passo--feito .cb-passo__n {
+  background: #16a34a;
+}
+
+.cb-card__topo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.9rem 1rem 0.7rem;
+  border-bottom: 1px solid var(--border);
+}
+.cb-card__titulo {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+/* ② Pagamento / ③ Fechada */
+.cb-acao {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
+  border-left: 5px solid #16a34a;
+}
+.cb-acao__linha {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+}
+.cb-acao__texto {
+  flex: 1 1 18rem;
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.cb-acao__valor {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.cb-acao__valor strong {
+  font-size: 1.45rem;
+  color: #166534;
+  font-variant-numeric: tabular-nums;
+}
+.cb-btn-receber {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.7rem 1.4rem !important;
+  font-size: 1rem !important;
+}
+.cb-acao > .cb-link {
+  justify-self: start;
+}
+.cb-aviso {
+  padding: 0.55rem 0.8rem;
+  border: 1px solid #fcd34d;
+  border-radius: 8px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 0.88rem;
+}
+.cb-faturar {
+  margin-top: 0.25rem;
+  padding-top: 0.9rem;
+  border-top: 1px dashed var(--border);
+  display: grid;
+  gap: 0.6rem;
+}
+.cb-faturar__titulo {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #5b21b6;
+}

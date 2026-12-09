@@ -1,12 +1,13 @@
-import { Plus, RefreshCw, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, HandCoins, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import "./cobranca-conta.css";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { DataIsoInput } from "../../components/DataIsoInput";
 import {
   ApiError,
   api,
+  type CobrancaCaixaDoDia,
   type CobrancaContaDetalhe,
-  type CobrancaContaResumo,
   type CobrancaConvenio,
   type CobrancaItemStatus,
   type CobrancaProcedimento,
@@ -25,6 +26,7 @@ import {
   formatBRL,
   formatDataBr,
   hojeIso,
+  labelFormaPagamento,
   labelHoraConta,
   labelStatusCobranca,
 } from "../../lib/cobrancaFormat";
@@ -42,6 +44,25 @@ const STATUS_ITEM_OPCOES: CobrancaItemStatus[] = [
   "realizado",
 ];
 
+/** Soma dias numa data ISO (sem fuso: meio-dia local). */
+function somarDias(iso: string, dias: number): string {
+  const d = new Date(`${iso}T12:00:00`);
+  d.setDate(d.getDate() + dias);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Conta ainda tem algo a receber na recepção. */
+const STATUS_FECHADA = new Set(["pago", "isento", "a_faturar_convenio", "cancelada"]);
+
+type Filtro = "todas" | "receber" | "fechadas" | "pendencias";
+
+const FILTROS: { id: Filtro; rotulo: string; dica: string }[] = [
+  { id: "todas", rotulo: "Todas do dia", dica: "Todas as contas desta data" },
+  { id: "receber", rotulo: "A receber", dica: "Ainda falta receber ou fechar" },
+  { id: "fechadas", rotulo: "Fechadas", dica: "Pagas, isentas ou a faturar convênio" },
+  { id: "pendencias", rotulo: "Pendências de outros dias", dica: "Ficaram em aberto em dias anteriores" },
+];
+
 export function CobrancaContasPage() {
   const msg = useMessageBox();
   const navigate = useNavigate();
@@ -50,10 +71,11 @@ export function CobrancaContasPage() {
   const dataInicial =
     dataUrl && isDataIsoValida(dataUrl) ? dataUrl : hojeIso();
   const [data, setData] = useState(dataInicial);
-  const [lista, setLista] = useState<CobrancaContaResumo[]>([]);
+  /** Contas do dia + totais + por forma + recebidos de outros dias (mesma fonte do Caixa). */
+  const [dia, setDia] = useState<CobrancaCaixaDoDia | null>(null);
   /** Igual ao CliniCar: aba com as contas em aberto de dias anteriores. */
   const [pendencias, setPendencias] = useState<CobrancaPendenteAnterior[]>([]);
-  const [verPendencias, setVerPendencias] = useState(false);
+  const [filtro, setFiltro] = useState<Filtro>("todas");
   const [loading, setLoading] = useState(true);
   const [dialog, setDialog] = useState(false);
   const [pacientes, setPacientes] = useState<Paciente[]>([]);
@@ -82,10 +104,10 @@ export function CobrancaContasPage() {
     setLoading(true);
     try {
       const [doDia, pend] = await Promise.all([
-        api.cobrancaContasList(data),
+        api.cobrancaCaixaGet(data),
         api.cobrancaPendenciasAnteriores(data).catch(() => [] as CobrancaPendenteAnterior[]),
       ]);
-      setLista(doDia);
+      setDia(doDia);
       setPendencias(pend);
     } catch (e) {
       void msg.error(e instanceof ApiError ? e.message : "Erro ao carregar");
@@ -266,54 +288,145 @@ export function CobrancaContasPage() {
   const editavel = conta?.status === "em_aberto";
   const itensAtivos = conta?.itens.filter((i) => i.status !== "cancelado") ?? [];
 
+  const contasDia = useMemo(() => dia?.contas ?? [], [dia]);
+  const aReceberLista = contasDia.filter(
+    (c) => !STATUS_FECHADA.has(c.status) && (c.saldo_pendente_centavos > 0 || c.qtd_itens === 0),
+  );
+  const fechadasLista = contasDia.filter((c) => STATUS_FECHADA.has(c.status));
+  const contasFiltradas =
+    filtro === "receber" ? aReceberLista : filtro === "fechadas" ? fechadasLista : contasDia;
+  const qtdPorFiltro: Record<Filtro, number> = {
+    todas: contasDia.length,
+    receber: aReceberLista.length,
+    fechadas: fechadasLista.length,
+    pendencias: pendencias.length,
+  };
+  const totalAReceber = aReceberLista.reduce((t, c) => t + c.saldo_pendente_centavos, 0);
+  const totalPendencias = pendencias.reduce((t, p) => t + p.saldo_pendente_centavos, 0);
+  const recebidosOutros = dia?.recebidos_outros_dias ?? [];
+  const abrirConta = (id: number, receber = false) => {
+    const l = linkCobrancaConta(id, cobrancaReturn, "Voltar às contas");
+    navigate({ pathname: l.pathname, search: receber ? "?receber=1" : "" }, { state: l.state });
+  };
+
   return (
     <div className="est-card est-card--page cobranca-dia-card flex flex-col min-h-0 w-full">
-      <div className="toolbar cad-toolbar px-4 pt-4 flex-wrap gap-2">
-        <h3 className="m-0 text-base font-semibold flex-1">Contas do dia</h3>
-        <label className="text-sm flex items-center gap-2">
-          <span className="font-medium">Data</span>
-          <DataIsoInput value={data} onValueChange={setData} />
-        </label>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={() => void carregar()}>
-          <RefreshCw className="inline h-4 w-4" aria-hidden />
-        </button>
-        <button type="button" className="btn btn-primary btn-sm" onClick={() => setDialog(true)}>
-          <Plus className="inline h-4 w-4 mr-1" aria-hidden />
-          Abrir conta
-        </button>
+      {/* 1. Qual dia */}
+      <div className="cb-topo px-4 pt-4">
+        <div className="min-w-0">
+          <h3 className="m-0 text-base font-semibold">Contas de pacientes</h3>
+          <p className="m-0 text-sm text-[var(--muted)]">
+            Escolha o dia, confira o resumo e clique em <strong>Receber</strong>. Dois cliques na linha abrem a conta.
+          </p>
+        </div>
+        <div className="cb-data">
+          <button type="button" className="btn btn-secondary btn-sm" title="Dia anterior" onClick={() => setData(somarDias(data, -1))}>
+            <ChevronLeft className="h-4 w-4" aria-hidden />
+          </button>
+          <DataIsoInput value={data} onValueChange={setData} aria-label="Data" />
+          <button type="button" className="btn btn-secondary btn-sm" title="Próximo dia" onClick={() => setData(somarDias(data, 1))}>
+            <ChevronRight className="h-4 w-4" aria-hidden />
+          </button>
+          {data !== hojeIso() ? (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setData(hojeIso())}>
+              Hoje
+            </button>
+          ) : null}
+          <button type="button" className="btn btn-secondary btn-sm" title="Atualizar" onClick={() => void carregar()}>
+            <RefreshCw className="h-4 w-4" aria-hidden />
+          </button>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setDialog(true)}>
+            <Plus className="inline h-4 w-4 mr-1" aria-hidden />
+            Conta avulsa
+          </button>
+        </div>
       </div>
 
-      <div className="px-4 pt-2 flex flex-wrap gap-2" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={!verPendencias}
-          className={`cc-aba ${!verPendencias ? "cc-aba--ativa" : ""}`}
-          onClick={() => setVerPendencias(false)}
-        >
-          Contas de {formatDataBr(data)}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={verPendencias}
-          className={`cc-aba ${verPendencias ? "cc-aba--ativa" : ""}`}
-          onClick={() => setVerPendencias(true)}
-          title="Contas que ficaram em aberto em dias anteriores"
-        >
-          Pendências de outros dias
-          {pendencias.length > 0 ? (
-            <span className="ml-1 inline-block rounded-full bg-red-600 px-2 text-xs font-semibold text-white">
-              {pendencias.length}
+      {/* 2. Resumo do dia */}
+      <div className="cb-resumo px-4 pt-3">
+        <div className="cb-resumo__card">
+          <span>Contas do dia</span>
+          <strong>{contasDia.length}</strong>
+        </div>
+        <div className="cb-resumo__card cb-resumo__card--ok">
+          <span title="Pagamentos registrados nesta data, de qualquer conta">Recebido no dia</span>
+          <strong>{formatBRL(dia?.totais.arrecadado_centavos ?? 0)}</strong>
+        </div>
+        <div className="cb-resumo__card cb-resumo__card--saldo">
+          <span>A receber ({aReceberLista.length})</span>
+          <strong>{formatBRL(totalAReceber)}</strong>
+        </div>
+        <div className="cb-resumo__card cb-resumo__card--convenio">
+          <span>A faturar convênio</span>
+          <strong>{dia?.totais.a_faturar_qtd ?? 0}</strong>
+        </div>
+        {pendencias.length ? (
+          <button
+            type="button"
+            className="cb-resumo__card cb-resumo__card--alerta"
+            onClick={() => setFiltro("pendencias")}
+            title="Contas em aberto de dias anteriores"
+          >
+            <span>Pendências de outros dias ({pendencias.length})</span>
+            <strong>{formatBRL(totalPendencias)}</strong>
+          </button>
+        ) : null}
+      </div>
+
+      {dia && dia.por_forma.length > 0 ? (
+        <div className="cb-formas px-4 pt-2">
+          <span className="cb-formas__titulo">Recebido por forma:</span>
+          {dia.por_forma.map((f) => (
+            <span key={f.forma} className="cb-formas__item">
+              {labelFormaPagamento(f.forma)} <strong>{formatBRL(f.valor_centavos)}</strong>
             </span>
-          ) : null}
-        </button>
+          ))}
+        </div>
+      ) : null}
+      {recebidosOutros.length > 0 ? (
+        <details className="cb-outros px-4 pt-1">
+          <summary>
+            Recebido neste dia de contas de outras datas ({recebidosOutros.length}) —{" "}
+            {formatBRL(recebidosOutros.reduce((t, r) => t + r.valor_centavos, 0))}
+            <span className="text-[var(--muted)]"> · já somado em “Recebido no dia”</span>
+          </summary>
+          <ul>
+            {recebidosOutros.map((r) => (
+              <li key={r.pagamento_id}>
+                <button type="button" className="cb-link" onClick={() => abrirConta(r.conta_id)}>
+                  {r.paciente_nome}
+                </button>{" "}
+                — conta de {formatDataBr(r.conta_data)} · {labelFormaPagamento(r.forma)} {formatBRL(r.valor_centavos)}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+
+      {/* 3. Lista */}
+      <div className="px-4 pt-3 flex flex-wrap gap-2" role="tablist">
+        {FILTROS.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            role="tab"
+            aria-selected={filtro === f.id}
+            title={f.dica}
+            className={`cc-aba ${filtro === f.id ? "cc-aba--ativa" : ""}`}
+            onClick={() => setFiltro(f.id)}
+          >
+            {f.rotulo}
+            <span className={`cb-badge${f.id === "pendencias" && qtdPorFiltro[f.id] ? " cb-badge--alerta" : ""}`}>
+              {qtdPorFiltro[f.id]}
+            </span>
+          </button>
+        ))}
       </div>
 
       <div className="est-card--page__area scroll-interno scroll-interno--flex flex-1 min-h-0">
         {loading ? (
           <p className="p-4 text-sm text-[var(--muted)]">Carregando…</p>
-        ) : verPendencias ? (
+        ) : filtro === "pendencias" ? (
           pendencias.length === 0 ? (
             <p className="p-4 text-sm text-[var(--muted)]">
               Nenhuma conta em aberto de dias anteriores.
@@ -333,13 +446,11 @@ export function CobrancaContasPage() {
                 </thead>
                 <tbody>
                   {pendencias.map((p) => (
-                    <tr key={p.id}>
+                    <tr key={p.id} className="cb-linha" onDoubleClick={() => abrirConta(p.id)}>
                       <td className="cobranca-dia-hora whitespace-nowrap" style={{ minWidth: "8.5rem" }}>
                         {formatDataBr(p.data)} {labelHoraConta(p.agendamento_hora)}
                       </td>
-                      <td className="cobranca-dia-nome">
-                        {p.paciente_nome}
-                      </td>
+                      <td className="cobranca-dia-nome">{p.paciente_nome}</td>
                       <td className="cobranca-dia-procs text-sm">
                         <span className="cobranca-dia-procs__txt">{p.procedimentos_nomes || "—"}</span>
                       </td>
@@ -348,12 +459,9 @@ export function CobrancaContasPage() {
                         {formatBRL(p.saldo_pendente_centavos)}
                       </td>
                       <td className="cobranca-dia-acao">
-                        <Link
-                          to={linkCobrancaConta(p.id, cobrancaReturn, "Voltar às contas")}
-                          className={classeBotaoContaAgendamento("em_aberto", "no-underline")}
-                        >
-                          Mostrar
-                        </Link>
+                        <button type="button" className="btn btn-primary btn-sm" onClick={() => abrirConta(p.id, true)}>
+                          <HandCoins className="h-4 w-4" aria-hidden /> Receber
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -361,9 +469,13 @@ export function CobrancaContasPage() {
               </table>
             </div>
           )
-        ) : lista.length === 0 ? (
+        ) : contasFiltradas.length === 0 ? (
           <p className="p-4 text-sm text-[var(--muted)]">
-            Nenhuma conta em {formatDataBr(data)}.
+            {filtro === "receber"
+              ? `Nada a receber em ${formatDataBr(data)}.`
+              : filtro === "fechadas"
+                ? `Nenhuma conta fechada em ${formatDataBr(data)}.`
+                : `Nenhuma conta em ${formatDataBr(data)}.`}
           </p>
         ) : (
           <div className="dup-table-wrap">
@@ -374,40 +486,49 @@ export function CobrancaContasPage() {
                   <th className="cobranca-dia-nome">Paciente</th>
                   <th className="cobranca-dia-procs">Procedimentos</th>
                   <th className="cobranca-dia-conv">Convênio</th>
-                  <th className="cobranca-dia-status">Status</th>
-                  <th className="cobranca-dia-num text-right">Itens</th>
+                  <th className="cobranca-dia-status">Situação</th>
                   <th className="cobranca-dia-num text-right">Total</th>
+                  <th className="cobranca-dia-num text-right">Saldo</th>
                   <th className="cobranca-dia-acao" />
                 </tr>
               </thead>
               <tbody>
-                {lista.map((c) => (
-                  <tr key={c.id}>
-                    <td className="cobranca-dia-hora">{labelHoraConta(c.agendamento_hora)}</td>
-                    <td className="cobranca-dia-nome">{c.paciente_nome}</td>
-                    <td className="cobranca-dia-procs text-sm">
-                      <span className="cobranca-dia-procs__txt">
-                        {c.procedimentos_nomes?.trim() || (
-                          <span className="text-[var(--muted)]">—</span>
+                {contasFiltradas.map((c) => {
+                  const fechada = STATUS_FECHADA.has(c.status);
+                  return (
+                    <tr key={c.id} className="cb-linha" onDoubleClick={() => abrirConta(c.id)} title="Dois cliques abrem a conta">
+                      <td className="cobranca-dia-hora">{labelHoraConta(c.agendamento_hora)}</td>
+                      <td className="cobranca-dia-nome">{c.paciente_nome}</td>
+                      <td className="cobranca-dia-procs text-sm">
+                        <span className="cobranca-dia-procs__txt">
+                          {c.procedimentos_nomes?.trim() || <span className="text-[var(--muted)]">—</span>}
+                        </span>
+                      </td>
+                      <td className="cobranca-dia-conv">{c.convenio_nome ?? "—"}</td>
+                      <td className="cobranca-dia-status">
+                        <span className={`cb-situacao cb-situacao--${c.status}`}>{labelStatusCobranca(c.status)}</span>
+                      </td>
+                      <td className="cobranca-dia-num text-right">{formatBRL(c.total_liquido_centavos)}</td>
+                      <td className={`cobranca-dia-num text-right font-semibold${c.saldo_pendente_centavos > 0 && !fechada ? " text-amber-800" : ""}`}>
+                        {fechada ? "—" : formatBRL(c.saldo_pendente_centavos)}
+                      </td>
+                      <td className="cobranca-dia-acao">
+                        {!fechada && c.qtd_itens > 0 ? (
+                          <button type="button" className="btn btn-primary btn-sm" onClick={() => abrirConta(c.id, true)}>
+                            <HandCoins className="h-4 w-4" aria-hidden /> Receber
+                          </button>
+                        ) : (
+                          <Link
+                            to={linkCobrancaConta(c.id, cobrancaReturn, "Voltar às contas")}
+                            className={classeBotaoContaAgendamento(c.status, "no-underline")}
+                          >
+                            {c.qtd_itens === 0 && !fechada ? "Incluir itens" : "Ver"}
+                          </Link>
                         )}
-                      </span>
-                    </td>
-                    <td className="cobranca-dia-conv">{c.convenio_nome ?? "—"}</td>
-                    <td className="cobranca-dia-status">{labelStatusCobranca(c.status)}</td>
-                    <td className="cobranca-dia-num text-right">{c.qtd_itens}</td>
-                    <td className="cobranca-dia-num text-right font-semibold">
-                      {formatBRL(c.total_itens_centavos)}
-                    </td>
-                    <td className="cobranca-dia-acao">
-                      <Link
-                        to={linkCobrancaConta(c.id, cobrancaReturn, "Voltar às contas")}
-                        className={classeBotaoContaAgendamento(c.status, "no-underline")}
-                      >
-                        Mostrar
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

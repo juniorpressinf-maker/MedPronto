@@ -1,0 +1,251 @@
+/* Contas de pacientes: lista à esquerda + extrato ao lado (09/12/2026). */
+.cp-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  flex: 1;
+  min-height: 0;
+}
+.cp-split--aberto {
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.35fr);
+}
+@media (max-width: 1100px) {
+  .cp-split--aberto {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  }
+}
+.cp-split > .est-card {
+  min-height: 0;
+}
+/* Cartões de resumo compactos: sobra espaço para a lista de pacientes. */
+.cp-split .dup-resumo-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+.cp-split .dup-resumo-card {
+  padding: 0.4rem 0.7rem;
+  gap: 0;
+  border-width: 1px;
+  box-shadow: none;
+}
+.cp-split .dup-resumo-card__label {
+  font-size: 0.68rem;
+}
+.cp-split .dup-resumo-card__valor {
+  font-size: 1rem;
+  line-height: 1.25;
+}
+.cp-split .dup-resumo-card__qtd {
+  display: none;
+}
+/* Barra de filtros mais baixa */
+.cp-split .dup-acoes-bar {
+  gap: 0.35rem;
+}
+.cp-split .dup-acoes-bar .btn {
+  padding: 0.3rem 0.75rem;
+  font-size: 0.8rem;
+}
+.cp-split .dup-acoes-bar__hint {
+  display: none;
+}
+.cp-split .est-card--page > .flex.space-y-4 > * + * {
+  margin-top: 0.6rem !important;
+}
+.cp-linha--selecionada td {
+  background: #dbeafe !important;
+  font-weight: 600;
+}
+
+/* Extrato */
+.cp-split__extrato {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding: 1rem;
+  border-left: 5px solid var(--accent);
+}
+.cp-extrato {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  gap: 0.6rem;
+}
+.cp-extrato__topo {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.cp-extrato__topo > div {
+  flex: 1;
+}
+.cp-extrato__nome {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.cp-extrato__sub {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.cp-extrato__totais {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1.2rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 0.88rem;
+}
+.cp-ok {
+  color: #166534;
+}
+.cp-saldo {
+  color: #92400e;
+}
+.cp-vencido {
+  color: #b91c1c;
+}
+.cp-extrato__lista {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+/* Tabela do extrato cabe na largura (sem rolagem para o lado nem botão cortado). */
+.data-table.cp-extrato__tabela {
+  min-width: 0;
+  width: 100%;
+  table-layout: fixed;
+}
+.cp-extrato__tabela th:nth-child(1) {
+  width: 1.9rem;
+}
+.cp-extrato__tabela th:nth-child(2) {
+  width: 7.2rem;
+}
+.cp-extrato__tabela th:nth-child(4),
+.cp-extrato__tabela th:nth-child(5) {
+  width: 7.4rem;
+}
+/* Valores e data nunca quebram no meio ("R$ 100,\n00"). */
+.cp-extrato__tabela td.dup-table__col-num,
+.cp-extrato__tabela th.dup-table__col-num {
+  white-space: nowrap !important;
+  overflow-wrap: normal !important;
+}
+.cp-extrato__tabela td:nth-child(2) {
+  overflow-wrap: normal !important;
+}
+.cp-extrato__tabela th:nth-child(6) {
+  width: 7.5rem;
+}
+.cp-extrato__tabela td {
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cp-extrato__lista {
+  overflow-x: hidden !important;
+}
+.cp-extrato__med {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.cp-linha--aberta td {
+  background: #eff6ff;
+  font-weight: 600;
+}
+.cp-linha-detalhe > td {
+  padding: 0 !important;
+  background: #f8fafc;
+}
+
+/* Conta aberta dentro do extrato */
+.cp-detalhe {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.75rem 1.25rem;
+  padding: 0.75rem 1rem 0.9rem 2.2rem;
+  border-left: 3px solid var(--accent);
+}
+.cp-detalhe__col h5 {
+  margin: 0 0 0.3rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.cp-detalhe__col ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.86rem;
+}
+.cp-detalhe__col li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.cp-detalhe__vazio,
+.cp-detalhe__obs {
+  margin: 0.2rem 0 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.cp-detalhe__acoes {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--border);
+}
+.cp-detalhe__saldo {
+  margin-right: auto;
+  font-size: 0.9rem;
+}
+.cp-detalhe__saldo strong {
+  color: #92400e;
+  font-size: 1.05rem;
+}
+.cp-historico__btn {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin: 0.75rem 0 0.4rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 700;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+/* Nenhum paciente escolhido ainda */
+.cp-vazio {
+  margin: auto;
+  max-width: 22rem;
+  text-align: center;
+  color: var(--muted);
+}
+.cp-vazio__titulo {
+  margin: 0 0 0.3rem;
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: #334155;
+}
+.cp-vazio__texto {
+  margin: 0;
+  font-size: 0.9rem;
+}
