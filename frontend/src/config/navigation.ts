@@ -65,6 +65,11 @@ export const navigation: NavItem[] = [
     icon: Landmark,
     children: [
       { label: "Cobrança", path: "/cobranca", modulo: "cobranca" },
+      {
+        label: "Contas de pacientes",
+        path: "/financeiro/contas-pacientes",
+        modulo: ["cobranca", "cobranca_relatorios"],
+      },
       { label: "Contas a pagar", path: "/financeiro/contas-pagar", modulo: "contas_pagar" },
       { label: "Caixa (entradas e saídas)", path: "/financeiro/caixa", modulo: "caixa" },
     ],

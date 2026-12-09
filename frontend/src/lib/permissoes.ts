@@ -45,6 +45,7 @@ const ROTA_MODULO: Record<string, string | string[]> = {
   "/configuracoes/licenca": "licenca",
   "/configuracoes/whatsapp": "whatsapp",
   "/cobranca": "cobranca",
+  "/financeiro/contas-pacientes": ["cobranca", "cobranca_relatorios"],
   "/financeiro/contas-pagar": "contas_pagar",
   "/financeiro/caixa": "caixa",
 };

@@ -37,6 +37,7 @@ import { CobrancaPrecosPage } from "./pages/cobranca/CobrancaPrecosPage";
 import { CobrancaReceberConveniosPage } from "./pages/cobranca/CobrancaReceberConveniosPage";
 import { CobrancaRelatoriosPage } from "./pages/cobranca/CobrancaRelatoriosPage";
 import { CaixaPage } from "./pages/financeiro/CaixaPage";
+import { ContasPacientesPage } from "./pages/financeiro/ContasPacientesPage";
 import { ContasPagarPage } from "./pages/financeiro/ContasPagarPage";
 import { SetupPage } from "./pages/SetupPage";
 import { TranscricaoPilotoPage } from "./pages/TranscricaoPilotoPage";
@@ -226,6 +227,14 @@ function AppRoutes() {
             }
           />
         </Route>
+        <Route
+          path="financeiro/contas-pacientes"
+          element={
+            <ModuloGuard modulo={["cobranca", "cobranca_relatorios"]}>
+              <ContasPacientesPage />
+            </ModuloGuard>
+          }
+        />
         <Route
           path="financeiro/contas-pagar"
           element={

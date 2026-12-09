@@ -2632,3 +2632,89 @@ export type CobrancaContaDetalhe = CobrancaContaResumo & {
     motivo: string;
   }[];
 };
+
+export type SituacaoFinanceiro = "abertas" | "vencidas" | "pagas" | "convenio" | "todas";
+
+export type FiltroFinanceiro = {
+  busca?: string;
+  situacao?: SituacaoFinanceiro;
+  de?: string;
+  ate?: string;
+};
+
+export type LinhaContaFin = {
+  id: number;
+  paciente_id: number;
+  paciente_nome: string;
+  paciente_telefone: string | null;
+  data: string;
+  hora: string | null;
+  descricao: string;
+  medico_nome: string | null;
+  convenio_nome: string;
+  convenio_tipo: string | null;
+  status: string;
+  liquido_centavos: number;
+  pago_centavos: number;
+  glosa_centavos: number;
+  saldo_centavos: number;
+  vencido: boolean;
+  atraso_centavos: number;
+  dias_atraso: number;
+};
+
+export type LinhaPacienteFin = {
+  paciente_id: number;
+  paciente_nome: string;
+  paciente_telefone: string | null;
+  contas: number;
+  total_centavos: number;
+  pago_centavos: number;
+  saldo_centavos: number;
+  atraso_centavos: number;
+  dias_atraso: number;
+  ultima_data: string;
+};
+
+export type TotaisFin = {
+  a_receber_centavos: number;
+  vencido_centavos: number;
+  a_faturar_centavos: number;
+  recebido_centavos: number;
+  pacientes_devendo: number;
+};
+
+export type ExtratoPacienteFin = {
+  paciente: { id: number; nome: string; telefone: string | null; cpf: string | null };
+  totais: TotaisFin & { total_centavos: number; pago_total_centavos: number };
+  contas: LinhaContaFin[];
+  movimentos: {
+    data: string;
+    tipo: "conta" | "pagamento" | "estorno";
+    descricao: string;
+    valor_centavos: number;
+    forma: string | null;
+    conta_id: number;
+  }[];
+};
+
+function qsFinanceiro(f: FiltroFinanceiro): string {
+  const sp = new URLSearchParams();
+  if (f.busca) sp.set("busca", f.busca);
+  if (f.situacao) sp.set("situacao", f.situacao);
+  if (f.de) sp.set("de", f.de);
+  if (f.ate) sp.set("ate", f.ate);
+  const s = sp.toString();
+  return s ? `?${s}` : "";
+}
+
+export const financeiroPacientes = {
+  contas: (f: FiltroFinanceiro) =>
+    request<{ contas: LinhaContaFin[]; totais: TotaisFin }>(`/financeiro-pacientes/contas${qsFinanceiro(f)}`),
+  pacientes: (f: FiltroFinanceiro) =>
+    request<{ pacientes: LinhaPacienteFin[]; totais: TotaisFin }>(
+      `/financeiro-pacientes/pacientes${qsFinanceiro(f)}`,
+    ),
+  extrato: (pacienteId: number) =>
+    request<ExtratoPacienteFin>(`/financeiro-pacientes/pacientes/${pacienteId}/extrato`),
+};
